@@ -1,0 +1,48 @@
+Typing Summary - Third-Party Notices
+
+========================================================================
+Runtime Dependencies (dependencies / bun.lock)
+========================================================================
+
+- @malloydata/malloy (MIT License)
+  https://github.com/malloydata/malloy
+- @malloydata/db-duckdb (MIT License)
+  https://github.com/malloydata/malloy
+- @duckdb/node-api (MIT License, transitive via @malloydata/db-duckdb)
+  https://github.com/duckdb/duckdb-node-neo
+
+========================================================================
+Development Dependencies (devDependencies / bun.lock)
+========================================================================
+
+- @types/bun (MIT License)
+  https://github.com/oven-sh/bun
+- bun-types (MIT License)
+  https://github.com/oven-sh/bun
+- @types/node (MIT License)
+  https://github.com/DefinitelyTyped/DefinitelyTyped
+- undici-types (MIT License)
+  https://github.com/nodejs/undici
+- typescript (Apache License 2.0)
+  https://github.com/microsoft/TypeScript
+
+========================================================================
+Runtime & External Tools (not bundled)
+========================================================================
+
+- Bun (MIT License)
+  https://bun.sh/
+- DuckDB (MIT License)
+  https://duckdb.org/
+
+========================================================================
+Keyboard Layout Presets (config/layouts/presets.yaml)
+========================================================================
+
+The preset definitions include key coordinate mappings for well-known
+keyboard layouts for user convenience:
+
+- QWERTY
+- 大西配列 (Oonishi Layout)
+- Colemak
+- Dvorak

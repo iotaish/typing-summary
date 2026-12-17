@@ -1,0 +1,55 @@
+# Typing Summary
+
+気持ちよく打ちながら運指のボトルネックを発見し、ピンポイントで矯正し、改善を数値で確認するためのローカル実行タイピング練習・統計分析Webアプリです。
+QWERTY配列はもちろん、カスタム配列（レイヤー・Shift・指担当の任意登録）にも対応しています。
+
+打鍵ログはローカルの **SQLite（WALモード）** に保存され、必要に応じて **Malloy（DuckDB SQLite拡張経由）** での外部アドホック分析にも接続できます。
+
+## 構成
+
+- **ランタイム / サーバー**: Bun + TypeScript (`src/server/server.ts`, `bun:sqlite`)
+- **フロントエンド**: フレームワーク非依存のバニラ HTML / CSS / TypeScript (`src/client/`)
+  - セマンティックHTML + `<template>` による動的描画
+  - CSS変数と `data-*` 属性セレクタのみで構成（`#id` セレクタ・`classList` 操作なし）
+- **分析モデル**: `src/analytics/typing.malloy`（`@malloydata/malloy` + `@malloydata/db-duckdb` / `@duckdb/node-api` 経由で `data/typing.db` をリアルタイム集計）
+- **設定・問題データ**: `config/app.yaml`, `config/romaji.yaml`, `config/physical-codes.yaml`, `config/calibration.yaml`, `config/layouts/custom-template.yaml`, `config/layouts/presets.yaml`, `config/problems.yaml`
+
+## セットアップ
+
+1. Bun をインストール（未導入の場合）
+
+   ```sh
+   curl -fsSL https://bun.sh/install | bash
+   ```
+
+1. 依存パッケージをインストール
+
+   ```sh
+   bun install
+   ```
+
+1. 開発サーバーを起動
+
+   ```sh
+   bun run dev
+   ```
+
+ブラウザで `http://localhost:3000` を開きます。初回起動時に `data/typing.db` が自動作成され、`config/problems.yaml` の問題セット（16セット・162文）が登録されます。
+
+> `data/*.db*` は `.gitignore` 対象のため、個人の打鍵ログがリポジトリに混入することはありません。
+
+## 主な機能
+
+- **リアルタイム・リズムストリップ＆登録配列キーボード**: 打鍵テンポ（IKI）をリアルタイムに可視化し、次打鍵ガイドや弱点キー表示、半角スペースの明示（`␣`）でテンポよく練習できます。
+- **ローマ字入力＆日本語IME変換入力の両対応**:
+  - ローマ字入力では `si`/`shi`/`ci`、`ti`/`chi`、`tu`/`tsu`、`hu`/`fu`、`sya`/`sha`、促音 `っ`（子音重ね / `xtu` / `ltu`）、`ん`（単体 `n` / `nn`）などの複数綴りを動的判定し、`kana_attempts` へ記録します。
+  - IME変換入力ではバックスペースでの訂正を遡及的に対応キーのミスとして記録します。
+- **運指ボトルネック分析＆ヒートマップ**: 単一キー（通常キーと `⇧Shift` 併用キーを分離集計）・ダイグラフ（2打鍵遷移）・同一指連続（SFB）・左右交互打鍵・レイヤー移動を統計集計します。
+- **複数綴りの打鍵効率レコメンド (`src/server/recommend.ts`)**: 実測中央値とミス率ペナルティに加え、登録された配列の運指負荷を評価して推奨綴りと直前キー別の傾向を提示します。
+- **弱点特訓ドリル**: ボトルネック単一キーと遅いかなを含む文を自動抽出してピンポイントで練習できます。
+- **カスタム配列設定＆キャリブレーション**: QWERTYを前提とせず、各キーの `hand` / `finger` / `row` / `layer` / `needsShift` をプリセット読み込み・手動登録・キャリブレーション・YAML/JSONエクスポートで管理できます。
+- **Malloy モデル連携**: `src/analytics/typing.malloy` に分析モデルを定義しており、DuckDB CLI 導入環境では `bun run malloy:check` や Malloy ツールから `data/typing.db` を直接参照できます。
+
+## ライセンス・サードパーティ表記
+
+本プロジェクトは [MIT License](LICENSE) の下で公開されています。依存パッケージおよび利用ツール・配列プリセットのライセンス表記は [NOTICE](NOTICE) を参照してください。

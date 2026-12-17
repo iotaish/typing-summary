@@ -1,0 +1,21 @@
+# Dependencies
+node_modules/
+
+# Local SQLite database (personal keystroke logs)
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/*.sqlite
+data/*.sqlite-*
+
+# Build outputs
+public/dist/
+dist/
+
+# Logs and environment
+*.log
+.env
+.env.*
+
+# OS metadata
+.DS_Store
