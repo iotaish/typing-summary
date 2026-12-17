@@ -1,0 +1,536 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Typing Summary</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body data-active-view="typing" data-calibrating="false" data-typing-focus="false" data-theme="light">
+  <header>
+    <h1 data-slot="app-title">Typing Summary</h1>
+    <nav aria-label="主要ビュー">
+      <button type="button" data-nav="typing" data-active="true">練習</button>
+      <button type="button" data-nav="dashboard" data-active="false">分析</button>
+      <button type="button" data-nav="layout" data-active="false">配列</button>
+    </nav>
+    <button type="button" data-action="toggle-theme" aria-label="テーマ切替">暗</button>
+  </header>
+
+  <main>
+    <!-- インタラクティブ配列登録（3行なぞり登録 & 個別押下） -->
+    <article data-role="calibration-panel" data-visible="false" data-mode="sweep" aria-label="キー押下による配列登録">
+      <header>
+        <hgroup>
+          <h2>配列をなぞって登録（Karabiner・QMK対応）</h2>
+          <p data-role="cal-subtitle">各段を左から右へ「なめるように」打つだけで手・指・段を自動判定します</p>
+        </hgroup>
+        <button type="button" data-action="cal-cancel">閉じる</button>
+      </header>
+
+      <nav data-role="cal-mode-tabs" aria-label="登録方式">
+        <button type="button" data-cal-mode="sweep" data-active="true">3行なぞり登録（約3秒）</button>
+        <button type="button" data-cal-mode="step" data-active="false">1キーずつ個別登録</button>
+      </nav>
+
+      <form data-role="cal-sweep-form">
+        <label>
+          <span>上段（左小指から右端まで）</span>
+          <input type="text" data-sweep-row="top" autocomplete="off" spellcheck="false" placeholder="例: qlu,.pyrbv@[">
+        </label>
+        <label>
+          <span>ホーム段（左小指から右端まで）</span>
+          <input type="text" data-sweep-row="home" autocomplete="off" spellcheck="false" placeholder="例: eiao-ktnsh:]">
+        </label>
+        <label>
+          <span>下段（左小指から右端まで）</span>
+          <input type="text" data-sweep-row="bottom" autocomplete="off" spellcheck="false" placeholder="例: fxjc/gdwzm_">
+        </label>
+        <p data-role="cal-hint">Enterで次の段へ進みます。10キー超（11〜12キー目）は右手小指の外側キーとして登録されます。</p>
+        <output data-role="cal-sweep-preview"></output>
+        <nav>
+          <button type="submit">この内容で保存</button>
+          <button type="button" data-action="cal-sweep-clear">入力をクリア</button>
+        </nav>
+      </form>
+
+      <section data-role="cal-step-panel">
+        <p data-role="cal-stage-label">ホーム段（最重要・10キー）</p>
+        <progress data-role="cal-progress" value="0" max="10"></progress>
+        <p data-role="cal-prompt">左手・小指（ホーム）を押してください</p>
+        <p data-role="cal-hint">Spaceでスキップ / Enterでここまでの登録を保存して終了</p>
+        <output data-role="cal-recorded"></output>
+        <nav>
+          <button type="button" data-action="cal-skip">このキーをスキップ</button>
+          <button type="button" data-action="cal-finish">ここまでを保存して完了</button>
+        </nav>
+      </section>
+    </article>
+
+    <!-- 1. 練習ビュー -->
+    <section data-view="typing" aria-label="タイピング練習">
+      <aside data-role="layout-onboarding" data-visible="false" aria-label="配列の初回セットアップ">
+        <header>
+          <h2>お使いのキーボード配列に合わせて分析できます</h2>
+          <button type="button" data-action="dismiss-onboarding">このまま練習する</button>
+        </header>
+        <p>
+          Karabiner・QMK・ZMK などの特殊配列は、各段を左から右へなぞって打つ<strong>3行なぞり登録（約3秒）</strong>で正確に反映されます。
+        </p>
+        <nav data-role="onboarding-actions">
+          <button type="button" data-action="open-calibration">3行なぞり登録（約3秒）</button>
+          <button type="button" data-action="probe-os-layout">OS配列を自動取得</button>
+          <select data-role="onboarding-preset-select" aria-label="プリセット配列"></select>
+          <button type="button" data-action="apply-onboarding-preset">プリセット適用</button>
+        </nav>
+        <output data-role="onboarding-status"></output>
+      </aside>
+
+      <nav data-role="input-mode-tabs" aria-label="入力モード">
+        <button type="button" data-input-mode="romaji" data-active="true">abc</button>
+        <button type="button" data-input-mode="ime" data-active="false">あいう⇔abc</button>
+      </nav>
+
+      <form data-role="practice-controls" data-input-mode="romaji">
+        <label>
+          <span>問題</span>
+          <select data-role="problem-select"></select>
+        </label>
+        <label data-mode-scope="romaji">
+          <span>ガイド</span>
+          <select data-role="guide-select">
+            <option value="romaji">ローマ字</option>
+            <option value="kana">読み</option>
+            <option value="off">非表示</option>
+          </select>
+        </label>
+        <label>
+          <span>音</span>
+          <select data-role="sound-select">
+            <option value="thock">Thock</option>
+            <option value="tactile">Tactile</option>
+            <option value="clicky">Clicky</option>
+            <option value="typewriter">Typewriter</option>
+            <option value="off">Off</option>
+          </select>
+        </label>
+        <label>
+          <span>音量</span>
+          <input type="range" data-role="sound-volume" min="0" max="100" value="85">
+        </label>
+        <button type="button" data-action="start-drill" data-mode-scope="problem">弱点</button>
+        <button type="button" data-action="restart-session">リセット</button>
+      </form>
+
+      <article data-role="typing-stage" data-state="idle" data-input-mode="romaji" data-guide="romaji" data-shift="false" data-english="false" data-flow="steady" tabindex="0">
+        <aside data-role="ime-warning" data-visible="false" role="alert">
+          IMEがONです（abcへ切替）
+        </aside>
+        <header data-role="stage-meta">
+          <output data-stat="progress">0 / 0</output>
+          <output data-stat="kps">0.00 打/秒</output>
+          <output data-stat="accuracy">100.0%</output>
+          <output data-stat="streak">連打 0</output>
+          <output data-stat="elapsed">0.0秒</output>
+        </header>
+        <progress data-role="sentence-progress" value="0" max="1"></progress>
+
+        <section data-role="prompt-stack">
+          <p data-role="sentence-display"></p>
+          <p data-role="sentence-translation" aria-label="和訳・解説"></p>
+          <p data-role="sentence-next" aria-label="次の文"></p>
+          <p data-role="sentence-reading"></p>
+          <p data-role="romaji-track" aria-live="polite">
+            <output data-role="mistake-ghost" data-visible="false" aria-hidden="true"></output>
+            <span data-role="smooth-caret" data-breakthrough="false" aria-hidden="true"></span>
+            <span data-role="romaji-chars"></span>
+          </p>
+
+          <section data-role="ime-stage">
+            <p data-role="ime-diff" aria-live="polite"></p>
+            <input type="text" data-role="ime-input" autocomplete="off" spellcheck="false" placeholder="変換入力">
+          </section>
+        </section>
+
+        <footer data-role="stage-footer">
+          <output data-role="status-line">Esc / Ctrl+C</output>
+          <output data-role="pattern-badge"></output>
+        </footer>
+
+        <section data-role="live-deck" aria-label="ライブキーボード">
+          <figure data-role="live-rhythm" aria-hidden="true"></figure>
+          <section data-role="live-keyboard" aria-hidden="true"></section>
+        </section>
+      </article>
+
+      <article data-role="session-result" data-visible="false" aria-label="セッション結果">
+        <header>
+          <h2>完了</h2>
+          <output data-role="result-save-status"></output>
+        </header>
+        <dl data-role="result-metrics">
+          <dt>打鍵/秒</dt>
+          <dd data-result="kps">-</dd>
+          <dt>正誤率</dt>
+          <dd data-result="accuracy">-</dd>
+          <dt>時間</dt>
+          <dd data-result="duration">-</dd>
+          <dt>打鍵数</dt>
+          <dd data-result="keys">-</dd>
+          <dt>ミス</dt>
+          <dd data-result="mistakes">-</dd>
+        </dl>
+        <figure data-role="result-sparkline" aria-label="打鍵リズム"></figure>
+        <section data-role="result-insights">
+          <ul data-role="result-drag-top3" aria-label="今回の足かせ"></ul>
+          <ul data-role="result-delta-list" aria-label="弱点 Before / After"></ul>
+        </section>
+        <p data-role="result-infer-status"></p>
+        <nav>
+          <button type="button" data-action="next-retry">もう一度 (Enter)</button>
+          <button type="button" data-action="result-drill">弱点特訓 (D)</button>
+          <button type="button" data-action="open-dashboard">分析 (A)</button>
+        </nav>
+      </article>
+    </section>
+
+    <!-- 2. 分析ダッシュボードビュー -->
+    <section data-view="dashboard" aria-label="統計的分析ダッシュボード">
+      <header data-role="dashboard-header">
+        <p data-role="engine-badge" data-engine="sqlite">集計エンジンを確認中...</p>
+        <button type="button" data-action="refresh-analytics">最新データで再集計</button>
+      </header>
+
+      <dl data-role="kpi-strip">
+        <dt>総セッション</dt>
+        <dd data-kpi="sessions">0</dd>
+        <dt>総打鍵数</dt>
+        <dd data-kpi="keystrokes">0</dd>
+        <dt>平均 KPS</dt>
+        <dd data-kpi="avgKps">0.00</dd>
+        <dt>平均正誤率</dt>
+        <dd data-kpi="avgAccuracy">0.0%</dd>
+        <dt>中央値 IKI</dt>
+        <dd data-kpi="medianIki">0ms</dd>
+        <dt>配列マップ済</dt>
+        <dd data-kpi="mappedKeys">0キー</dd>
+      </dl>
+
+      <!-- カスタム配列ヒートマップ -->
+      <article data-role="heatmap-card">
+        <header>
+          <h2>マイ配列ヒートマップ</h2>
+          <nav data-role="heatmap-mode-tabs" aria-label="ヒートマップ指標">
+            <button type="button" data-heatmap-mode="iki" data-active="true">遅さ（中央値IKI）</button>
+            <button type="button" data-heatmap-mode="error" data-active="false">ミス率</button>
+          </nav>
+        </header>
+        <section data-role="keyboard-heatmap"></section>
+      </article>
+
+      <article>
+        <h2>複数綴りの打鍵効率</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>かな</th>
+              <th>推奨綴り</th>
+              <th>確度</th>
+              <th>比較候補（中央値 / ミス率 / n / SFB）</th>
+              <th>根拠・直前キー傾向</th>
+            </tr>
+          </thead>
+          <tbody data-list="spelling-recommendations"></tbody>
+        </table>
+      </article>
+
+      <section data-role="chart-grid">
+        <article>
+          <h2>セッション推移（KPS）</h2>
+          <figure data-chart="trend"></figure>
+        </article>
+        <article>
+          <h2>長文疲労カーブ（Q1〜Q4 中央値IKI）</h2>
+          <figure data-chart="fatigue"></figure>
+        </article>
+      </section>
+
+      <section data-role="table-grid">
+        <article>
+          <h2>ボトルネック単一キー（遅い順）</h2>
+          <table>
+            <thead>
+              <tr>
+                <th>キー</th>
+                <th>中央値</th>
+                <th>p90</th>
+                <th>ミス率</th>
+                <th>回数</th>
+                <th>指</th>
+              </tr>
+            </thead>
+            <tbody data-list="key-bottlenecks"></tbody>
+          </table>
+        </article>
+
+        <article>
+          <h2>ボトルネック 2-gram（遷移）</h2>
+          <table>
+            <thead>
+              <tr>
+                <th>遷移</th>
+                <th>中央値</th>
+                <th>p90</th>
+                <th>ミス率</th>
+                <th>回数</th>
+                <th>SFB</th>
+              </tr>
+            </thead>
+            <tbody data-list="bigram-bottlenecks"></tbody>
+          </table>
+        </article>
+      </section>
+
+      <section data-role="table-grid">
+        <article>
+          <h2>混同行列（誤入力 TOP）</h2>
+          <table>
+            <thead>
+              <tr>
+                <th>正打</th>
+                <th>誤入力</th>
+                <th>回数</th>
+              </tr>
+            </thead>
+            <tbody data-list="confusion-matrix"></tbody>
+          </table>
+        </article>
+
+        <article>
+          <h2>文字種別パフォーマンス</h2>
+          <table>
+            <thead>
+              <tr>
+                <th>カテゴリ</th>
+                <th>中央値</th>
+                <th>p90</th>
+                <th>ミス率</th>
+                <th>回数</th>
+              </tr>
+            </thead>
+            <tbody data-list="category-breakdown"></tbody>
+          </table>
+        </article>
+      </section>
+
+      <article data-role="malloy-panel">
+        <header>
+          <h2>Malloy クエリ・インスペクタ</h2>
+          <form data-role="malloy-form">
+            <select data-role="malloy-query-select"></select>
+            <button type="submit">クエリ実行</button>
+          </form>
+        </header>
+        <pre data-role="malloy-snippet"></pre>
+        <p data-role="malloy-status"></p>
+        <pre data-role="malloy-output"></pre>
+      </article>
+    </section>
+
+    <!-- 3. カスタム配列設定ビュー -->
+    <section data-view="layout" aria-label="カスタム配列設定">
+      <article>
+        <h2>マイ配列（クリックして直接編集）</h2>
+
+
+        <nav data-role="layout-quick-actions">
+          <button type="button" data-action="layout-open-calibration">3行なぞり登録を開始</button>
+          <button type="button" data-action="layout-probe-os">OS配列を自動取得</button>
+          <select data-role="layout-preset-select" aria-label="プリセット配列"></select>
+          <button type="button" data-action="apply-layout-preset">プリセット適用</button>
+        </nav>
+
+        <section data-role="layout-keyboard-board" aria-label="編集可能なマイ配列キーボード"></section>
+
+        <form data-role="add-key-form">
+          <fieldset>
+            <legend data-role="key-editor-legend">選択キーを編集 / 新規追加</legend>
+            <label>
+              <span>文字</span>
+              <input type="text" maxlength="2" data-input="key-char" placeholder="a" required>
+            </label>
+            <label>
+              <span>手</span>
+              <select data-input="key-hand">
+                <option value="left">左手</option>
+                <option value="right">右手</option>
+                <option value="thumb">親指</option>
+              </select>
+            </label>
+            <label>
+              <span>指</span>
+              <select data-input="key-finger">
+                <option value="pinky">小指</option>
+                <option value="ring">薬指</option>
+                <option value="middle">中指</option>
+                <option value="index">人差し指</option>
+                <option value="thumb">親指</option>
+              </select>
+            </label>
+            <label>
+              <span>段</span>
+              <select data-input="key-row">
+                <option value="home">ホーム段</option>
+                <option value="top">上段</option>
+                <option value="bottom">下段</option>
+                <option value="num">数字段</option>
+                <option value="thumb">親指クラスタ</option>
+                <option value="layer">レイヤー</option>
+              </select>
+            </label>
+            <label>
+              <span>列</span>
+              <input type="number" min="0" max="15" data-input="key-col" placeholder="0">
+            </label>
+            <label>
+              <span>レイヤー</span>
+              <input type="text" data-input="key-layer" value="base">
+            </label>
+            <label>
+              <input type="checkbox" data-input="key-shift">
+              <span>Shift/同時押し要</span>
+            </label>
+            <button type="submit" data-role="key-editor-submit">キーを反映</button>
+            <button type="button" data-action="key-editor-new">新規モード</button>
+            <button type="button" data-action="key-editor-delete" data-visible="false">選択キー削除</button>
+          </fieldset>
+        </form>
+
+        <form data-role="layout-meta-form">
+          <label>
+            <span>配列名</span>
+            <input type="text" data-input="layout-name" required>
+          </label>
+          <label>
+            <span>説明</span>
+            <input type="text" data-input="layout-description">
+          </label>
+          <button type="submit">配列をSQLiteに保存</button>
+          <button type="button" data-action="export-layout">JSON書き出し</button>
+          <output data-role="layout-save-status"></output>
+        </form>
+
+        <details>
+          <summary>JSON一括インポート</summary>
+          <textarea data-input="layout-json-bulk" rows="8" placeholder='{"id":"custom-default","name":"My Layout","description":"","keys":[...]}'></textarea>
+          <button type="button" data-action="import-layout">JSONを読み込んで反映</button>
+        </details>
+
+        <details>
+          <summary>全キー一覧テーブル（詳細）</summary>
+          <table>
+            <thead>
+              <tr>
+                <th>キー</th>
+                <th>手</th>
+                <th>指</th>
+                <th>段</th>
+                <th>レイヤー</th>
+                <th>Shift</th>
+                <th>登録元</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody data-list="layout-keys"></tbody>
+          </table>
+        </details>
+      </article>
+    </section>
+  </main>
+
+  <!-- 動的DOM生成用テンプレート -->
+  <template data-template="editor-keycap">
+    <button type="button" data-role="editor-keycap" data-selected="false">
+      <strong data-cell="char"></strong>
+      <small data-cell="meta"></small>
+    </button>
+  </template>
+  <template data-template="heatmap-key">
+    <figure data-role="keycap" data-heat="0">
+      <strong data-cell="char"></strong>
+      <figcaption data-cell="metric"></figcaption>
+    </figure>
+  </template>
+
+  <template data-template="spelling-row">
+    <tr>
+      <td data-cell="kana"></td>
+      <td><strong data-cell="recommended"></strong></td>
+      <td><span data-cell="confidence"></span></td>
+      <td data-cell="candidates"></td>
+      <td data-cell="reason"></td>
+    </tr>
+  </template>
+
+  <template data-template="key-bottleneck-row">
+    <tr>
+      <td><code data-cell="key"></code></td>
+      <td data-cell="median"></td>
+      <td data-cell="p90"></td>
+      <td data-cell="errorRate"></td>
+      <td data-cell="count"></td>
+      <td data-cell="finger"></td>
+    </tr>
+  </template>
+
+  <template data-template="bigram-bottleneck-row">
+    <tr>
+      <td><code data-cell="bigram"></code></td>
+      <td data-cell="median"></td>
+      <td data-cell="p90"></td>
+      <td data-cell="errorRate"></td>
+      <td data-cell="count"></td>
+      <td data-cell="sfb"></td>
+    </tr>
+  </template>
+
+  <template data-template="confusion-row">
+    <tr>
+      <td><code data-cell="expected"></code></td>
+      <td><code data-cell="actual"></code></td>
+      <td data-cell="count"></td>
+    </tr>
+  </template>
+
+  <template data-template="category-row">
+    <tr>
+      <td data-cell="category"></td>
+      <td data-cell="median"></td>
+      <td data-cell="p90"></td>
+      <td data-cell="errorRate"></td>
+      <td data-cell="count"></td>
+    </tr>
+  </template>
+
+  <template data-template="layout-key-row">
+    <tr>
+      <td><code data-cell="key"></code></td>
+      <td data-cell="hand"></td>
+      <td data-cell="finger"></td>
+      <td data-cell="row"></td>
+      <td data-cell="layer"></td>
+      <td data-cell="shift"></td>
+      <td data-cell="source"></td>
+      <td><button type="button" data-action="remove-key">削除</button></td>
+    </tr>
+  </template>
+
+  <template data-template="empty-row">
+    <tr>
+      <td data-cell="message" colspan="6"></td>
+    </tr>
+  </template>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
