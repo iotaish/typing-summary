@@ -1,0 +1,25 @@
+appTitle: Typing Summary
+appSubtitle: "特殊配列対応・統計的タイピング練習 & 運指最適化"
+navigation:
+  - id: typing
+    label: 練習
+  - id: dashboard
+    label: 分析
+  - id: layout
+    label: 配列設定
+recommendation:
+  minSamplesForConfidence: 5
+  mistakePenaltyMs: 220
+  sameFingerPenaltyMs: 65
+  sameHandRollBonusMs: 12
+  alternationBonusMs: 22
+  layerShiftPenaltyMs: 55
+  minDeltaMsToRecommend: 15
+drill:
+  defaultMaxSentences: 8
+  topBottleneckKeys: 6
+  topBottleneckBigrams: 6
+defaults:
+  guideMode: romaji
+  layoutId: "custom-default"
+  problemSetId: "story-midnight-konbini"

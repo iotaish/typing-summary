@@ -1,0 +1,160 @@
+stages:
+  - id: home
+    label: ホーム段（最重要・10キー）
+    steps:
+      - hand: left
+        finger: pinky
+        row: home
+        col: 1
+        prompt: 左手・小指（ホーム）
+      - hand: left
+        finger: ring
+        row: home
+        col: 2
+        prompt: 左手・薬指（ホーム）
+      - hand: left
+        finger: middle
+        row: home
+        col: 3
+        prompt: 左手・中指（ホーム）
+      - hand: left
+        finger: index
+        row: home
+        col: 4
+        prompt: 左手・人差し指（ホーム）
+      - hand: left
+        finger: index
+        row: home
+        col: 5
+        prompt: 左手・人差し指（内側）
+      - hand: right
+        finger: index
+        row: home
+        col: 6
+        prompt: 右手・人差し指（内側）
+      - hand: right
+        finger: index
+        row: home
+        col: 7
+        prompt: 右手・人差し指（ホーム）
+      - hand: right
+        finger: middle
+        row: home
+        col: 8
+        prompt: 右手・中指（ホーム）
+      - hand: right
+        finger: ring
+        row: home
+        col: 9
+        prompt: 右手・薬指（ホーム）
+      - hand: right
+        finger: pinky
+        row: home
+        col: 10
+        prompt: 右手・小指（ホーム）
+  - id: top
+    label: 上段（10キー）
+    steps:
+      - hand: left
+        finger: pinky
+        row: top
+        col: 1
+        prompt: 左手・小指（上段）
+      - hand: left
+        finger: ring
+        row: top
+        col: 2
+        prompt: 左手・薬指（上段）
+      - hand: left
+        finger: middle
+        row: top
+        col: 3
+        prompt: 左手・中指（上段）
+      - hand: left
+        finger: index
+        row: top
+        col: 4
+        prompt: 左手・人差し指（上段）
+      - hand: left
+        finger: index
+        row: top
+        col: 5
+        prompt: 左手・人差し指（上段・内側）
+      - hand: right
+        finger: index
+        row: top
+        col: 6
+        prompt: 右手・人差し指（上段・内側）
+      - hand: right
+        finger: index
+        row: top
+        col: 7
+        prompt: 右手・人差し指（上段）
+      - hand: right
+        finger: middle
+        row: top
+        col: 8
+        prompt: 右手・中指（上段）
+      - hand: right
+        finger: ring
+        row: top
+        col: 9
+        prompt: 右手・薬指（上段）
+      - hand: right
+        finger: pinky
+        row: top
+        col: 10
+        prompt: 右手・小指（上段）
+  - id: bottom
+    label: 下段（10キー）
+    steps:
+      - hand: left
+        finger: pinky
+        row: bottom
+        col: 1
+        prompt: 左手・小指（下段）
+      - hand: left
+        finger: ring
+        row: bottom
+        col: 2
+        prompt: 左手・薬指（下段）
+      - hand: left
+        finger: middle
+        row: bottom
+        col: 3
+        prompt: 左手・中指（下段）
+      - hand: left
+        finger: index
+        row: bottom
+        col: 4
+        prompt: 左手・人差し指（下段）
+      - hand: left
+        finger: index
+        row: bottom
+        col: 5
+        prompt: 左手・人差し指（下段・内側）
+      - hand: right
+        finger: index
+        row: bottom
+        col: 6
+        prompt: 右手・人差し指（下段・内側）
+      - hand: right
+        finger: index
+        row: bottom
+        col: 7
+        prompt: 右手・人差し指（下段）
+      - hand: right
+        finger: middle
+        row: bottom
+        col: 8
+        prompt: 右手・中指（下段）
+      - hand: right
+        finger: ring
+        row: bottom
+        col: 9
+        prompt: 右手・薬指（下段）
+      - hand: right
+        finger: pinky
+        row: bottom
+        col: 10
+        prompt: 右手・小指（下段）

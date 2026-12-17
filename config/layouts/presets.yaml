@@ -1,0 +1,28 @@
+- id: "preset-qwerty"
+  name: QWERTY（標準）
+  description: 一般的なQWERTY配列の標準運指
+  rows:
+    top: [q, w, e, r, t, y, u, i, o, p]
+    home: [a, s, d, f, g, h, j, k, l, ;]
+    bottom: [z, x, c, v, b, n, m, ",", ., /]
+- id: "preset-oonishi"
+  name: 大西配列（Oonishi）
+  description: 日本語・英語両用の左右分離・母音左集約配列
+  rows:
+    top: [q, l, u, ",", ., f, w, r, y, p]
+    home: [e, i, a, o, "-", k, t, n, s, h]
+    bottom: [z, x, c, v, ;, g, d, m, j, b]
+- id: "preset-colemak"
+  name: Colemak
+  description: ホーム段使用率を高めた英語最適化配列
+  rows:
+    top: [q, w, f, p, g, j, l, u, y, ;]
+    home: [a, r, s, t, d, h, n, e, i, o]
+    bottom: [z, x, c, v, b, k, m, ",", ., /]
+- id: "preset-dvorak"
+  name: Dvorak
+  description: 左右交互打鍵を重視した配列
+  rows:
+    top: ["'", ",", ., p, y, f, g, c, r, l]
+    home: [a, o, e, u, i, d, h, t, n, s]
+    bottom: [;, q, j, k, x, b, m, w, v, z]
