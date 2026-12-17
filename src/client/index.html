@@ -327,13 +327,22 @@
         <header>
           <h2>Malloy クエリ・インスペクタ</h2>
           <form data-role="malloy-form">
-            <select data-role="malloy-query-select"></select>
+            <select data-role="malloy-query-select" aria-label="プリセットクエリ"></select>
             <button type="submit">クエリ実行</button>
           </form>
         </header>
-        <pre data-role="malloy-snippet"></pre>
+        <textarea data-role="malloy-editor" rows="3" spellcheck="false" aria-label="Malloyクエリ編集"></textarea>
         <p data-role="malloy-status"></p>
-        <pre data-role="malloy-output"></pre>
+        <section data-role="malloy-table-wrap">
+          <table>
+            <thead data-role="malloy-thead"></thead>
+            <tbody data-role="malloy-tbody"></tbody>
+          </table>
+        </section>
+        <details data-role="malloy-json-details">
+          <summary>JSON 出力</summary>
+          <pre data-role="malloy-output"></pre>
+        </details>
       </article>
     </section>
 

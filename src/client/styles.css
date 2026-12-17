@@ -1254,6 +1254,18 @@ form[data-role="malloy-form"] {
   gap: 0.5rem;
 }
 
+textarea[data-role="malloy-editor"] {
+  min-height: 4.5rem;
+  resize: vertical;
+  line-height: 1.5;
+  background: var(--surface-subtle);
+}
+
+section[data-role="malloy-table-wrap"] {
+  overflow-x: auto;
+  margin: 0.5rem 0 0.75rem;
+}
+
 pre[data-role="malloy-snippet"],
 pre[data-role="malloy-output"] {
   margin: 0.5rem 0;
