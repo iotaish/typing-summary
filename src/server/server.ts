@@ -316,8 +316,16 @@ class TypingServer {
           }
 
           if (path === "/api/analytics/malloy/run" && req.method === "POST") {
-            const body = (await req.json()) as { queryName: string };
-            const result = await this.analytics.runNamedQuery(body.queryName);
+            const body = (await req.json()) as { queryName?: string; customQuery?: string };
+            const custom = body.customQuery?.trim();
+            const presets = this.analytics.getAvailableQueries();
+            const matchedPreset = body.queryName
+              ? presets.find((q) => q.name === body.queryName)
+              : undefined;
+            const result =
+              custom && (!matchedPreset || custom !== matchedPreset.snippet.trim())
+                ? await this.analytics.runAdhocQuery(custom)
+                : await this.analytics.runNamedQuery(body.queryName ?? "key_bottlenecks");
             return this.json(result);
           }
 

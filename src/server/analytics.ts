@@ -154,6 +154,48 @@ export class MalloyAnalyticsService {
     };
   }
 
+  public async runAdhocQuery(customQuery: string): Promise<MalloyQueryResult> {
+    const trimmed = customQuery.trim();
+    if (!trimmed) {
+      return {
+        engine: "sqlite",
+        queryName: "custom",
+        malloySnippet: "",
+        rows: [],
+        note: "クエリが空です",
+      };
+    }
+
+    const driver = await this.tryInitMalloy();
+    if (!driver) {
+      return {
+        engine: "sqlite",
+        queryName: "custom",
+        malloySnippet: trimmed,
+        rows: [],
+        note: "自由記述クエリには Malloy (DuckDB) ランタイムが必要です",
+      };
+    }
+
+    try {
+      const rows = await driver.runQuery(trimmed);
+      return {
+        engine: "malloy-duckdb",
+        queryName: "custom",
+        malloySnippet: trimmed,
+        rows,
+      };
+    } catch (err) {
+      return {
+        engine: "malloy-duckdb",
+        queryName: "custom",
+        malloySnippet: trimmed,
+        rows: [],
+        note: `Malloyエラー: ${String(err)}`,
+      };
+    }
+  }
+
   public async getWeaknessProfile(): Promise<{
     engine: "malloy-duckdb" | "sqlite";
     targets: WeaknessTargetBaseline[];
