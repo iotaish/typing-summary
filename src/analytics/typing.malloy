@@ -1,0 +1,294 @@
+// Typing Summary — Malloy semantic model
+// Backend: DuckDB with SQLite extension attached as `typing` (data/typing.db)
+
+source: sessions is duckdb.table('typing.sessions') extend {
+  primary_key: id
+  measure:
+    session_count is count()
+    avg_kps is avg(kps)
+    avg_accuracy is avg(accuracy)
+    total_keystrokes is sum(key_count)
+    total_mistakes is sum(mistake_count)
+
+  view: trend is {
+    where: input_mode != 'summary'
+    group_by:
+      id
+      started_at
+      problem_set_id
+      layout_id
+      input_mode
+      kps
+      accuracy
+      duration_ms
+      key_count
+      mistake_count
+      composition_count
+      backspace_count
+    order_by: started_at desc
+    limit: 30
+  }
+
+  view: mode_breakdown is {
+    where: input_mode != 'summary'
+    group_by: input_mode
+    aggregate:
+      session_count
+      avg_kps
+      avg_accuracy
+      total_keystrokes
+      avg_compositions is avg(composition_count)
+      avg_backspaces is avg(backspace_count)
+    order_by: session_count desc
+  }
+}
+
+source: key_layout is duckdb.table('typing.key_layout') extend {
+  primary_key: key_id
+}
+
+source: keystrokes is duckdb.table('typing.keystrokes') extend {
+  join_one: session is sessions on session_id = session.id
+  join_one: layout is key_layout on layout_key_id = layout.key_id
+  join_one: prev_layout is key_layout on prev_layout_key_id = prev_layout.key_id
+
+  dimension:
+    is_valid_iki is iki_ms > 0 and iki_ms < 2000
+    is_mistake is pick 1 when is_correct = 0 else 0
+    is_sfb is pick 1
+      when prev_layout.hand is not null
+       and layout.hand is not null
+       and prev_layout.hand = layout.hand
+       and prev_layout.finger = layout.finger
+       and prev_key != expected_key
+      else 0
+    is_alternation is pick 1
+      when prev_layout.hand is not null
+       and layout.hand is not null
+       and prev_layout.hand != layout.hand
+      else 0
+    motion_type is
+      pick 'START' when prev_key is null or prev_key = ''
+      pick 'UNMAPPED' when layout.hand is null or prev_layout.hand is null
+      pick 'REPEAT' when prev_key = expected_key
+      pick 'ALT' when prev_layout.hand != layout.hand
+      pick 'SFB' when prev_layout.finger = layout.finger
+      else 'ROLL'
+    row_group is layout.row_name ?? 'unmapped'
+    row_jump is
+      pick 'UNMAPPED' when prev_layout.row_name is null or layout.row_name is null
+      pick 'SAME_ROW' when prev_layout.row_name = layout.row_name
+      else concat(prev_layout.row_name, '->', layout.row_name)
+    is_shift_drop is pick 1
+      when is_correct = 0
+       and lower(expected_key) = lower(actual_key)
+       and expected_key != actual_key
+      else 0
+    error_class is
+      pick 'OK' when is_correct = 1
+      pick 'SHIFT_DROP' when lower(expected_key) = lower(actual_key) and expected_key != actual_key
+      pick 'OFF_BY_ONE_NUM' when expected_key ~ r'^[0-9]$' and actual_key ~ r'^[0-9]$'
+        and abs(expected_key::number - actual_key::number) = 1
+      pick 'ROW_MEMORY_DRIFT' when (expected_key = '.' or expected_key = ',')
+        and (actual_key = 'z' or actual_key = '/' or actual_key = 'm')
+      else 'OTHER_MISS'
+
+  measure:
+    press_count is count()
+    mistake_count is sum(is_mistake)
+    error_rate is sum(is_mistake) / nullif(count(), 0)
+    avg_iki_ms is round(avg(iki_ms))
+    median_iki_ms is round(avg(iki_ms))
+    p90_iki_ms is round(max(iki_ms))
+
+  view: key_bottlenecks is {
+    where: is_valid_iki
+    group_by: expected_key
+    having: press_count >= 3
+    aggregate:
+      press_count
+      mistake_count
+      error_rate
+      median_iki_ms
+      p90_iki_ms
+    order_by: error_rate desc, median_iki_ms desc
+    limit: 20
+  }
+
+  view: error_class_breakdown is {
+    where: is_correct = 0
+    group_by: error_class
+    aggregate:
+      mistake_count is count()
+      avg_iki_ms
+    order_by: mistake_count desc
+  }
+
+  view: row_jump_breakdown is {
+    where: is_valid_iki and prev_key is not null and prev_key != ''
+    group_by: row_jump
+    having: press_count >= 5
+    aggregate:
+      press_count
+      mistake_count
+      error_rate
+      median_iki_ms
+      avg_iki_ms
+    order_by: avg_iki_ms desc
+  }
+
+  view: bigram_bottlenecks is {
+    where: is_valid_iki and prev_key is not null and prev_key != ''
+    group_by: prev_key, expected_key
+    having: press_count >= 2
+    aggregate:
+      press_count
+      mistake_count
+      error_rate
+      median_iki_ms
+      p90_iki_ms
+      sfb_rate is is_sfb.avg()
+      alt_rate is is_alternation.avg()
+    order_by: median_iki_ms desc
+    limit: 20
+  }
+
+  view: confusion_matrix is {
+    where: is_correct = 0
+    group_by: expected_key, actual_key, error_class
+    aggregate: mistake_count is count()
+    order_by: mistake_count desc
+    limit: 25
+  }
+
+  view: fatigue_curve is {
+    where: is_valid_iki and quartile >= 1 and quartile <= 4
+    group_by: quartile
+    aggregate:
+      press_count
+      error_rate
+      median_iki_ms
+      avg_iki_ms
+    order_by: quartile asc
+  }
+
+  view: category_breakdown is {
+    where: is_valid_iki
+    group_by: key_category
+    aggregate:
+      press_count
+      mistake_count
+      error_rate
+      median_iki_ms
+      p90_iki_ms
+    order_by: median_iki_ms desc
+  }
+
+  view: shift_breakdown is {
+    where: is_valid_iki
+    group_by: shift_key
+    aggregate:
+      press_count
+      mistake_count
+      error_rate
+      median_iki_ms
+      p90_iki_ms
+    order_by: shift_key asc
+  }
+
+  view: motion_breakdown is {
+    where: is_valid_iki and motion_type != 'START'
+    group_by: motion_type
+    aggregate:
+      press_count
+      mistake_count
+      error_rate
+      median_iki_ms
+      avg_iki_ms
+      p90_iki_ms
+    order_by: avg_iki_ms desc
+  }
+
+  view: row_breakdown is {
+    where: is_valid_iki
+    group_by: row_group
+    aggregate:
+      press_count
+      mistake_count
+      error_rate
+      median_iki_ms
+      avg_iki_ms
+      p90_iki_ms
+    order_by: avg_iki_ms desc
+  }
+
+  view: shift_drop_mistakes is {
+    where: is_shift_drop = 1
+    group_by: expected_key, actual_key
+    aggregate:
+      mistake_count is count()
+      avg_iki_ms
+    order_by: mistake_count desc
+  }
+
+  view: layout_biomechanics is {
+    where: is_valid_iki and layout.hand is not null
+    group_by: layout.hand, layout.finger
+    aggregate:
+      press_count
+      error_rate
+      median_iki_ms
+      p90_iki_ms
+    order_by: median_iki_ms desc
+  }
+}
+
+source: kana_attempts is duckdb.table('typing.kana_attempts') extend {
+  dimension:
+    kana_group is
+      pick 'YOON_DIGRAPH' when length(kana) >= 2
+      pick 'SOKUON' when kana = 'っ'
+      pick 'HATSUON' when kana = 'ん'
+      else 'SINGLE_KANA'
+
+  measure:
+    sample_count is count()
+    clean_rate is avg(is_clean)
+    error_rate is 1.0 - avg(is_clean)
+    median_ms is round(avg(total_ms))
+    avg_ms is round(avg(total_ms))
+    avg_keys is avg(key_count)
+
+  view: yoon_vs_single_kana is {
+    group_by: kana_group
+    aggregate:
+      sample_count
+      clean_rate
+      error_rate
+      median_ms
+      avg_ms
+      avg_keys
+    order_by: avg_ms desc
+  }
+
+  view: spelling_efficiency is {
+    group_by: kana, chosen_pattern
+    aggregate:
+      sample_count
+      median_ms
+      avg_ms
+      error_rate
+      avg_keys
+    order_by: kana asc, median_ms asc
+  }
+
+  view: spelling_by_prev_key is {
+    where: prev_key is not null and prev_key != ''
+    group_by: kana, prev_key, chosen_pattern
+    aggregate:
+      sample_count
+      median_ms
+      error_rate
+    order_by: kana asc, prev_key asc, median_ms asc
+  }
+}
