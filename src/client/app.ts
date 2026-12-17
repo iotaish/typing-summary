@@ -259,11 +259,11 @@ class TypingApp {
         );
         return (await ovRes.json()) as AnalyticsOverview;
       },
-      async (queryName: string) => {
+      async (queryName: string, customQuery?: string) => {
         const qRes = await fetch("/api/analytics/malloy/run", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ queryName }),
+          body: JSON.stringify({ queryName, customQuery }),
         });
         return (await qRes.json()) as MalloyQueryResult;
       }
