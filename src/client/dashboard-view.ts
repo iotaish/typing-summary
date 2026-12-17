@@ -21,7 +21,7 @@ function createSvgElement<K extends keyof SVGElementTagNameMap>(
 
 export class DashboardView {
   private readonly onRefresh: () => Promise<AnalyticsOverview>;
-  private readonly onRunMalloy: (queryName: string) => Promise<MalloyQueryResult>;
+  private readonly onRunMalloy: (queryName: string, customQuery?: string) => Promise<MalloyQueryResult>;
   private readonly engineBadge: HTMLElement;
   private readonly kpiNodes: Record<string, HTMLElement>;
   private readonly lists: Record<string, HTMLTableSectionElement>;
@@ -30,8 +30,10 @@ export class DashboardView {
   private readonly fatigueChart: HTMLElement;
   private readonly heatmapHost: HTMLElement;
   private readonly malloySelect: HTMLSelectElement;
-  private readonly malloySnippet: HTMLElement;
+  private readonly malloyEditor: HTMLTextAreaElement;
   private readonly malloyStatus: HTMLElement;
+  private readonly malloyThead: HTMLTableSectionElement;
+  private readonly malloyTbody: HTMLTableSectionElement;
   private readonly malloyOutput: HTMLElement;
 
   private heatmapMode: "iki" | "error" = "iki";
@@ -40,7 +42,7 @@ export class DashboardView {
 
   constructor(
     onRefresh: () => Promise<AnalyticsOverview>,
-    onRunMalloy: (queryName: string) => Promise<MalloyQueryResult>
+    onRunMalloy: (queryName: string, customQuery?: string) => Promise<MalloyQueryResult>
   ) {
     this.onRefresh = onRefresh;
     this.onRunMalloy = onRunMalloy;
@@ -77,8 +79,10 @@ export class DashboardView {
     this.fatigueChart = document.querySelector('[data-chart="fatigue"]')!;
     this.heatmapHost = document.querySelector('[data-role="keyboard-heatmap"]')!;
     this.malloySelect = document.querySelector('[data-role="malloy-query-select"]')!;
-    this.malloySnippet = document.querySelector('[data-role="malloy-snippet"]')!;
+    this.malloyEditor = document.querySelector('[data-role="malloy-editor"]')!;
     this.malloyStatus = document.querySelector('[data-role="malloy-status"]')!;
+    this.malloyThead = document.querySelector('[data-role="malloy-thead"]')!;
+    this.malloyTbody = document.querySelector('[data-role="malloy-tbody"]')!;
     this.malloyOutput = document.querySelector('[data-role="malloy-output"]')!;
 
     document
@@ -103,8 +107,15 @@ export class DashboardView {
       .querySelector('[data-role="malloy-form"]')!
       .addEventListener("submit", (e) => {
         e.preventDefault();
-        void this.executeMalloy(this.malloySelect.value);
+        void this.executeMalloy(this.malloySelect.value, this.malloyEditor.value);
       });
+
+    this.malloyEditor.addEventListener("keydown", (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+        e.preventDefault();
+        void this.executeMalloy(this.malloySelect.value, this.malloyEditor.value);
+      }
+    });
   }
 
   public setLayoutKeys(keys: KeyMappingEntry[]): void {
@@ -122,11 +133,11 @@ export class DashboardView {
       this.malloySelect.appendChild(opt);
     }
     if (queries.length > 0) {
-      this.malloySnippet.textContent = queries[0].snippet;
+      this.malloyEditor.value = queries[0].snippet;
     }
     this.malloySelect.addEventListener("change", () => {
       const sel = this.malloySelect.selectedOptions[0];
-      this.malloySnippet.textContent = sel?.dataset.snippet ?? "";
+      this.malloyEditor.value = sel?.dataset.snippet ?? "";
     });
   }
 
@@ -446,13 +457,47 @@ export class DashboardView {
     this.fatigueChart.appendChild(svg);
   }
 
-  private async executeMalloy(queryName: string): Promise<void> {
+  private formatMalloyCell(val: unknown): string {
+    if (val === null || val === undefined) return "-";
+    if (typeof val === "number") {
+      return Number.isInteger(val) ? String(val) : val.toFixed(3);
+    }
+    if (typeof val === "object") return JSON.stringify(val);
+    return String(val);
+  }
+
+  private renderMalloyTable(rows: Array<Record<string, unknown>>): void {
+    this.malloyThead.replaceChildren();
+    this.malloyTbody.replaceChildren();
+    if (rows.length === 0) return;
+
+    const cols = Object.keys(rows[0]);
+    const headTr = document.createElement("tr");
+    for (const col of cols) {
+      const th = document.createElement("th");
+      th.textContent = col;
+      headTr.appendChild(th);
+    }
+    this.malloyThead.appendChild(headTr);
+
+    for (const row of rows.slice(0, 50)) {
+      const tr = document.createElement("tr");
+      for (const col of cols) {
+        const td = document.createElement("td");
+        td.textContent = this.formatMalloyCell(row[col]);
+        tr.appendChild(td);
+      }
+      this.malloyTbody.appendChild(tr);
+    }
+  }
+
+  private async executeMalloy(queryName: string, customQuery?: string): Promise<void> {
     this.malloyStatus.textContent = "実行中…";
-    const result = await this.onRunMalloy(queryName);
-    this.malloySnippet.textContent = result.malloySnippet;
+    const result = await this.onRunMalloy(queryName, customQuery);
     this.malloyStatus.textContent = result.note
       ? `エンジン: ${result.engine}（${result.note}）`
       : `エンジン: ${result.engine} / ${result.rows.length}行`;
-    this.malloyOutput.textContent = JSON.stringify(result.rows.slice(0, 20), null, 2);
+    this.renderMalloyTable(result.rows);
+    this.malloyOutput.textContent = JSON.stringify(result.rows.slice(0, 50), null, 2);
   }
 }
