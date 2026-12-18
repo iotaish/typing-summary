@@ -1,0 +1,13 @@
+[package]
+name = "typing-summary-desktop"
+version = "0.1.0"
+description = "Typing Summary desktop shell (Tauri)"
+edition = "2021"
+rust-version = "1.77"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+url = "2"

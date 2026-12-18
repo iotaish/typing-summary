@@ -19,3 +19,9 @@ dist/
 
 # OS metadata
 .DS_Store
+
+# Tauri desktop shell
+src-tauri/target/
+src-tauri/gen/
+src-tauri/binaries/
+src-tauri/bundle-resources/

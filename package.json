@@ -8,10 +8,14 @@
     "dev": "bun --watch src/server/server.ts",
     "start": "bun src/server/server.ts",
     "build:client": "bun build src/client/app.ts --outdir public/dist --target browser --minify",
+    "build:app": "bun scripts/build-app.ts",
+    "desktop": "bun scripts/dev-desktop.ts",
+    "build:desktop": "bun scripts/build-desktop.ts",
     "typecheck": "bunx tsc --noEmit",
     "malloy:check": "duckdb -c \"INSTALL sqlite; LOAD sqlite; ATTACH 'data/typing.db' AS typing (TYPE sqlite, READ_ONLY); SHOW ALL TABLES;\""
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
     "@types/bun": "latest",
     "typescript": "^5.7.0"
   },

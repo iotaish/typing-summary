@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import type {
   AnalyticsOverview,
   AppConfig,
@@ -47,6 +46,11 @@ const MALLOY_SNIPPETS: Record<string, string> = {
   session_trend: "run: sessions -> trend",
 };
 
+export interface MalloyAnalyticsOptions {
+  malloyPath: string;
+  duckdbExtensionDir?: string;
+}
+
 interface RuntimeMalloyDriver {
   runQuery(query: string): Promise<Array<Record<string, unknown>>>;
 }
@@ -55,55 +59,89 @@ export class MalloyAnalyticsService {
   private readonly database: TypingDatabase;
   private readonly recommender: SpellingRecommender;
   private readonly malloyPath: string;
-  private malloyDriver: RuntimeMalloyDriver | null = null;
-  private malloyProbeDone = false;
+  private readonly duckdbExtensionDir?: string;
+  private malloyInitPromise: Promise<RuntimeMalloyDriver | null> | null = null;
+  private duckdbConnection: { close(): Promise<void> } | null = null;
   private malloyProbeNote = "bun:sqlite 内蔵エンジンで集計中";
 
   constructor(
     database: TypingDatabase,
-    rootDir: string,
+    options: MalloyAnalyticsOptions,
     romaji: RomajiTable,
     config: AppConfig
   ) {
     this.database = database;
-    this.malloyPath = join(rootDir, "src", "analytics", "typing.malloy");
+    this.malloyPath = options.malloyPath;
+    this.duckdbExtensionDir = options.duckdbExtensionDir;
     this.recommender = new SpellingRecommender(romaji, config.recommendation);
   }
 
   private async tryInitMalloy(): Promise<RuntimeMalloyDriver | null> {
-    if (this.malloyProbeDone) return this.malloyDriver;
-    this.malloyProbeDone = true;
+    if (this.malloyInitPromise) return this.malloyInitPromise;
+    this.malloyInitPromise = this.initMalloyInternal();
+    return this.malloyInitPromise;
+  }
+
+  private async initMalloyInternal(): Promise<RuntimeMalloyDriver | null> {
+    let connection: { close(): Promise<void>; runSQL(sql: string): Promise<unknown> } | null = null;
 
     try {
-      const malloyPkg = "@malloydata/malloy";
-      const duckdbPkg = "@malloydata/db-duckdb";
-      const malloyMod = await import(malloyPkg);
-      const duckdbMod = await import(duckdbPkg);
+      const malloyMod = await import("@malloydata/malloy");
+      const duckdbMod = await import("@malloydata/db-duckdb");
 
-      const connection = new duckdbMod.DuckDBConnection("duckdb");
+      const duckConn = this.duckdbExtensionDir
+        ? new duckdbMod.DuckDBConnection({
+            name: "duckdb",
+            extensionDirectory: this.duckdbExtensionDir,
+          })
+        : new duckdbMod.DuckDBConnection("duckdb");
+      connection = duckConn;
+
       try {
-        await connection.runSQL("LOAD sqlite;");
+        await duckConn.runSQL("LOAD sqlite;");
       } catch {
-        await connection.runSQL("INSTALL sqlite; LOAD sqlite;");
+        await duckConn.runSQL("INSTALL sqlite; LOAD sqlite;");
       }
-      await connection.runSQL(
-        `ATTACH '${this.database.dbPath}' AS typing (TYPE sqlite, READ_ONLY);`
-      );
-      const runtime = new malloyMod.SingleConnectionRuntime({ connection });
-      const modelText = readFileSync(this.malloyPath, "utf-8");
 
-      this.malloyDriver = {
+      const escapedDbPath = this.database.dbPath.replace(/'/g, "''");
+      await duckConn.runSQL(
+        `ATTACH '${escapedDbPath}' AS typing (TYPE sqlite, READ_ONLY);`
+      );
+
+      const runtime = new malloyMod.SingleConnectionRuntime({ connection: duckConn });
+      const modelText = readFileSync(this.malloyPath, "utf-8");
+      this.duckdbConnection = duckConn;
+      this.malloyProbeNote = "Malloy (DuckDB SQLite拡張) でリアルタイム集計中";
+
+      return {
         async runQuery(query: string): Promise<Array<Record<string, unknown>>> {
           const result = await runtime.loadQuery(`${modelText}\n${query}`).run();
           return result.data.toObject() as Array<Record<string, unknown>>;
         },
       };
-      this.malloyProbeNote = "Malloy (DuckDB SQLite拡張) でリアルタイム集計中";
-      return this.malloyDriver;
-    } catch {
-      this.malloyDriver = null;
+    } catch (err) {
+      console.warn("[Malloy] DuckDB init failed, falling back to bun:sqlite:", err);
+      if (connection) {
+        try {
+          await connection.close();
+        } catch {
+          // Ignore close error on failed initialization.
+        }
+      }
+      this.duckdbConnection = null;
       this.malloyProbeNote = "bun:sqlite 内蔵エンジンで集計中";
       return null;
+    }
+  }
+
+  public async close(): Promise<void> {
+    if (this.duckdbConnection) {
+      try {
+        await this.duckdbConnection.close();
+      } catch {
+        // Ignore close error during shutdown.
+      }
+      this.duckdbConnection = null;
     }
   }
 

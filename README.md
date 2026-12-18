@@ -38,6 +38,28 @@ QWERTY配列はもちろん、カスタム配列（レイヤー・Shift・指担
 
 > `data/*.db*` は `.gitignore` 対象のため、個人の打鍵ログがリポジトリに混入することはありません。
 
+## macOS アプリ（`.app`）ビルド
+
+ローカル実行用の macOS `.app` バンドル（`dist/Typing Summary.app`）をビルドできます。開発時は `bun run dev` で動的ビルドを保ちつつ、`.app` ビルド時はクライアントの事前静的ビルド、`Contents/Frameworks/` への DuckDB ネイティブバイナリ（`duckdb.node` / `libduckdb.dylib`）同梱、`Contents/Resources/duckdb-extensions/` への SQLite 拡張同梱、および ad-hoc コード署名まで一括で行います。
+
+```sh
+bun run build:app
+open "dist/Typing Summary.app"
+```
+
+- **打鍵データベース保存先**: `~/Library/Application Support/typing-summary/typing.db`
+- **サーバーログ**: `~/Library/Logs/TypingSummary/server.log`
+- **署名IDの指定**: デフォルトはローカル ad-hoc 署名（`-`）です。Developer ID 等で署名する場合は `CODESIGN_IDENTITY="..." bun run build:app` を指定してください。
+
+## デスクトップアプリ（Tauri）
+
+外部ブラウザを開かず、アプリウィンドウ内の WebView（macOS では WKWebView）に表示するデスクトップ版です。Tauri シェル（`src-tauri/`）が Bun サーバーを sidecar として起動し、`http://127.0.0.1:3000` をウィンドウに表示します。すでにサーバーが稼働している場合はそれを採用し、ウィンドウを閉じると起動したサーバーを `/api/app/shutdown` でグレースフルに停止します。
+
+- **開発時**: `bun run desktop` で Bun サーバー（ウォッチ付き）と Tauri ウィンドウを同時起動します
+- **ビルド**: `bun run build:desktop` で `src-tauri/target/release/bundle/macos/Typing Summary.app` を生成します（sidecar・静的クライアント・DuckDB ネイティブ・SQLite 拡張の同梱と ad-hoc 署名まで一括）
+- **打鍵データベース保存先**: `~/Library/Application Support/typing-summary/typing.db`（`.app` ビルドと共通）
+- **Rust toolchain**: 未導入の場合は `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh` で導入してください
+
 ## 主な機能
 
 - **リアルタイム・リズムストリップ＆登録配列キーボード**: 打鍵テンポ（IKI）をリアルタイムに可視化し、次打鍵ガイドや弱点キー表示、半角スペースの明示（`␣`）でテンポよく練習できます。
