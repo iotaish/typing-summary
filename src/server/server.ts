@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import type {
   AppConfig,
   CalibrationConfig,
@@ -17,6 +17,57 @@ import type {
 } from "../shared/types.ts";
 import { MalloyAnalyticsService } from "./analytics.ts";
 import { TypingDatabase } from "./db.ts";
+import { resolveRuntimePaths, syncMissingFiles, type RuntimePaths } from "./paths.ts";
+
+function appendLog(
+  logPath: string | undefined,
+  level: "info" | "error",
+  message: string
+): void {
+  if (level === "error") {
+    console.error(message);
+  } else {
+    console.log(message);
+  }
+  if (!logPath) return;
+  try {
+    mkdirSync(dirname(logPath), { recursive: true });
+    appendFileSync(logPath, `[${new Date().toISOString()}] [${level}] ${message}\n`);
+  } catch {
+    // Logging should never abort server execution.
+  }
+}
+
+function openBrowser(url: string): void {
+  try {
+    Bun.spawn(["/usr/bin/open", url], {
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+  } catch {
+    // Ignore browser launch failures on headless environments.
+  }
+}
+
+async function probeRunningApp(port: number): Promise<boolean> {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/health`, {
+      signal: AbortSignal.timeout(500),
+    });
+    if (!res.ok) return false;
+    const data = (await res.json()) as { ok?: boolean; app?: string };
+    return data.ok === true && data.app === "typing-summary";
+  } catch {
+    return false;
+  }
+}
+
+function isAddressInUseError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const code = "code" in err ? String((err as { code?: unknown }).code) : "";
+  const message = err instanceof Error ? err.message : String(err);
+  return code === "EADDRINUSE" || message.includes("EADDRINUSE") || message.includes("in use");
+}
 
 const COL_TO_HAND_FINGER: Array<{ hand: HandSide; finger: FingerName }> = [
   { hand: "left", finger: "pinky" },
@@ -32,7 +83,7 @@ const COL_TO_HAND_FINGER: Array<{ hand: HandSide; finger: FingerName }> = [
 ];
 
 class TypingServer {
-  private readonly rootDir: string;
+  private readonly paths: RuntimePaths;
   private readonly appConfig: AppConfig;
   private readonly romajiTable: RomajiTable;
   private readonly physicalCodes: Record<string, PhysicalCodeSpec>;
@@ -40,31 +91,42 @@ class TypingServer {
   private readonly calibration: CalibrationConfig;
   private readonly database: TypingDatabase;
   private readonly analytics: MalloyAnalyticsService;
+  private staticClientJsCache: string | null = null;
+  private httpServer: ReturnType<typeof Bun.serve> | null = null;
+  private isShuttingDown = false;
 
-  constructor(rootDir: string) {
-    this.rootDir = rootDir;
+  constructor(paths: RuntimePaths) {
+    this.paths = paths;
+    const configDir = join(paths.resourcesDir, "config");
     this.appConfig = Bun.YAML.parse(
-      readFileSync(join(rootDir, "config", "app.yaml"), "utf-8")
+      readFileSync(join(configDir, "app.yaml"), "utf-8")
     ) as AppConfig;
     this.romajiTable = Bun.YAML.parse(
-      readFileSync(join(rootDir, "config", "romaji.yaml"), "utf-8")
+      readFileSync(join(configDir, "romaji.yaml"), "utf-8")
     ) as RomajiTable;
     this.physicalCodes = Bun.YAML.parse(
-      readFileSync(join(rootDir, "config", "physical-codes.yaml"), "utf-8")
+      readFileSync(join(configDir, "physical-codes.yaml"), "utf-8")
     ) as Record<string, PhysicalCodeSpec>;
     this.presets = Bun.YAML.parse(
-      readFileSync(join(rootDir, "config", "layouts", "presets.yaml"), "utf-8")
+      readFileSync(join(configDir, "layouts", "presets.yaml"), "utf-8")
     ) as LayoutPresetDefinition[];
     this.calibration = Bun.YAML.parse(
-      readFileSync(join(rootDir, "config", "calibration.yaml"), "utf-8")
+      readFileSync(join(configDir, "calibration.yaml"), "utf-8")
     ) as CalibrationConfig;
 
-    this.database = new TypingDatabase(join(rootDir, "data", "typing.db"));
-    this.database.seedFromFiles(rootDir);
+    this.database = new TypingDatabase(paths.dbPath);
+    this.database.seedFromFiles(paths.resourcesDir);
+
+    if (paths.bundledExtensionsDir && paths.duckdbExtensionsDir) {
+      syncMissingFiles(paths.bundledExtensionsDir, paths.duckdbExtensionsDir);
+    }
 
     this.analytics = new MalloyAnalyticsService(
       this.database,
-      rootDir,
+      {
+        malloyPath: paths.malloyPath,
+        duckdbExtensionDir: paths.duckdbExtensionsDir,
+      },
       this.romajiTable,
       this.appConfig
     );
@@ -117,7 +179,7 @@ class TypingServer {
 
   private async buildClient(): Promise<string> {
     const result = await Bun.build({
-      entrypoints: [join(this.rootDir, "src", "client", "app.ts")],
+      entrypoints: [join(this.paths.clientDir, "app.ts")],
       target: "browser",
       format: "esm",
       minify: false,
@@ -128,6 +190,19 @@ class TypingServer {
       throw new Error(`Client build failed:\n${msgs}`);
     }
     return await result.outputs[0].text();
+  }
+
+  private async getClientJs(): Promise<string> {
+    if (this.paths.clientMode === "static") {
+      if (this.staticClientJsCache === null) {
+        this.staticClientJsCache = readFileSync(
+          join(this.paths.clientDir, "app.js"),
+          "utf-8"
+        );
+      }
+      return this.staticClientJsCache;
+    }
+    return this.buildClient();
   }
 
   private json(data: unknown, status = 200): Response {
@@ -221,175 +296,257 @@ class TypingServer {
     };
   }
 
-  public async start(port = 3000): Promise<void> {
+  public async shutdown(exitCode = 0): Promise<void> {
+    if (this.isShuttingDown) return;
+    this.isShuttingDown = true;
+    try {
+      this.httpServer?.stop(true);
+    } catch {
+      // Ignore HTTP stop error during shutdown.
+    }
+    await this.analytics.close();
+    this.database.close();
+    appendLog(this.paths.logPath, "info", "Typing Summary shut down cleanly");
+    process.exit(exitCode);
+  }
 
-    const server = Bun.serve({
-      port,
-      fetch: async (req) => {
-        const url = new URL(req.url);
-        const path = url.pathname;
+  public async start(preferredPort = 3000, allowFallbackPort = false): Promise<void> {
+    const createServer = (listenPort: number) =>
+      Bun.serve({
+        port: listenPort,
+        ...(this.paths.mode === "app" ? { hostname: "127.0.0.1" } : {}),
+        fetch: async (req) => {
+          const url = new URL(req.url);
+          const path = url.pathname;
 
-        try {
-          if (path === "/api/bootstrap" && req.method === "GET") {
-            const layoutId = url.searchParams.get("layoutId") ?? this.appConfig.defaults.layoutId;
-            const weakness = await this.analytics.getWeaknessProfile();
-            return this.json({
-              config: this.appConfig,
-              romaji: this.romajiTable,
-              problems: this.database.getProblemSets(),
-              layout: this.database.getLayout(layoutId),
-              presets: this.presets,
-              physicalCodes: this.physicalCodes,
-              calibration: this.calibration,
-              weaknessKeys: weakness.weakKeys,
-            });
-          }
-
-          if (path === "/api/sessions" && req.method === "POST") {
-            const payload = (await req.json()) as SessionSubmission;
-            if (!payload.keystrokes || payload.keystrokes.length === 0) {
-              return this.json({ error: "No keystrokes recorded" }, 400);
+          try {
+            if (path === "/api/health" && req.method === "GET") {
+              return this.json({
+                ok: true,
+                app: "typing-summary",
+                mode: this.paths.mode,
+                pid: process.pid,
+              });
             }
-            const id = this.database.saveSession(payload);
 
-            // Auto-infer layout mappings from physical KeyboardEvent.code observed during the session
-            const observed: ObservedKeySample[] = payload.keystrokes
-              .filter((k) => k.isCorrect && k.physicalCode)
-              .map((k) => ({
-                key: k.actualKey,
-                code: k.physicalCode!,
-                shiftKey: Boolean(k.shiftKey),
-              }));
-
-            const inferred = this.database.mergeObservedKeys(
-              payload.layoutId,
-              observed,
-              this.physicalCodes,
-              "inferred"
-            );
-
-            return this.json({ id, inferred }, 201);
-          }
-
-          if (path === "/api/layout/infer" && req.method === "POST") {
-            const body = (await req.json()) as {
-              layoutId?: string;
-              samples: ObservedKeySample[];
-            };
-            const layoutId = body.layoutId ?? this.appConfig.defaults.layoutId;
-            const res = this.database.mergeObservedKeys(
-              layoutId,
-              body.samples ?? [],
-              this.physicalCodes,
-              "inferred"
-            );
-            return this.json(res);
-          }
-
-          if (path === "/api/layout/preset" && req.method === "POST") {
-            const body = (await req.json()) as {
-              presetId: string;
-              layoutId?: string;
-            };
-            const preset = this.presets.find((p) => p.id === body.presetId);
-            if (!preset) {
-              return this.json({ error: "Preset not found" }, 404);
+            if (path === "/api/app/shutdown" && req.method === "POST") {
+              if (this.paths.mode !== "app") {
+                return this.json({ error: "Shutdown endpoint is only enabled in app mode" }, 403);
+              }
+              setTimeout(() => {
+                void this.shutdown(0);
+              }, 50);
+              return this.json({ shuttingDown: true });
             }
-            const targetId = body.layoutId ?? this.appConfig.defaults.layoutId;
-            const expanded = this.expandPreset(preset, targetId);
-            this.database.saveLayout(expanded);
-            return this.json({ saved: true, layout: expanded });
-          }
-
-          if (path === "/api/analytics/overview" && req.method === "GET") {
-            const layoutId = url.searchParams.get("layoutId") ?? this.appConfig.defaults.layoutId;
-            const overview = await this.analytics.getOverview(layoutId);
-            return this.json(overview);
-          }
-
-          if (path === "/api/analytics/malloy" && req.method === "GET") {
-            return this.json({
-              modelPath: "src/analytics/typing.malloy",
-              modelText: this.analytics.getMalloyModelText(),
-              queries: this.analytics.getAvailableQueries(),
-            });
-          }
-
-          if (path === "/api/analytics/malloy/run" && req.method === "POST") {
-            const body = (await req.json()) as { queryName?: string; customQuery?: string };
-            const custom = body.customQuery?.trim();
-            const presets = this.analytics.getAvailableQueries();
-            const matchedPreset = body.queryName
-              ? presets.find((q) => q.name === body.queryName)
-              : undefined;
-            const result =
-              custom && (!matchedPreset || custom !== matchedPreset.snippet.trim())
-                ? await this.analytics.runAdhocQuery(custom)
-                : await this.analytics.runNamedQuery(body.queryName ?? "key_bottlenecks");
-            return this.json(result);
-          }
-
-          if (path === "/api/drill/weakness" && req.method === "GET") {
-            const profile = await this.analytics.getWeaknessProfile();
-            return this.json(this.buildWeaknessDrill(profile));
-          }
-
-          if (path === "/api/layout" && req.method === "GET") {
-            const layoutId = url.searchParams.get("layoutId") ?? this.appConfig.defaults.layoutId;
-            return this.json(this.database.getLayout(layoutId));
-          }
-
-          if (path === "/api/layout" && req.method === "PUT") {
-            const payload = (await req.json()) as KeyboardLayout;
-            if (!payload.id || !payload.name || !Array.isArray(payload.keys)) {
-              return this.json({ error: "Invalid layout JSON" }, 400);
+            if (path === "/api/bootstrap" && req.method === "GET") {
+              const layoutId = url.searchParams.get("layoutId") ?? this.appConfig.defaults.layoutId;
+              const weakness = await this.analytics.getWeaknessProfile();
+              return this.json({
+                config: this.appConfig,
+                romaji: this.romajiTable,
+                problems: this.database.getProblemSets(),
+                layout: this.database.getLayout(layoutId),
+                presets: this.presets,
+                physicalCodes: this.physicalCodes,
+                calibration: this.calibration,
+                weaknessKeys: weakness.weakKeys,
+              });
             }
-            this.database.saveLayout(payload);
-            return this.json({ saved: true, count: payload.keys.length });
-          }
 
-          if (path === "/app.js") {
-            const js = await this.buildClient();
-            return new Response(js, {
-              headers: {
-                "Content-Type": "application/javascript; charset=utf-8",
-                "Cache-Control": "no-store",
-              },
-            });
-          }
+            if (path === "/api/sessions" && req.method === "POST") {
+              const payload = (await req.json()) as SessionSubmission;
+              if (!payload.keystrokes || payload.keystrokes.length === 0) {
+                return this.json({ error: "No keystrokes recorded" }, 400);
+              }
+              const id = this.database.saveSession(payload);
 
-          if (path === "/styles.css") {
-            const css = readFileSync(join(this.rootDir, "src", "client", "styles.css"), "utf-8");
-            return new Response(css, {
-              headers: {
-                "Content-Type": "text/css; charset=utf-8",
-                "Cache-Control": "no-store",
-              },
-            });
-          }
+              // Auto-infer layout mappings from physical KeyboardEvent.code observed during the session
+              const observed: ObservedKeySample[] = payload.keystrokes
+                .filter((k) => k.isCorrect && k.physicalCode)
+                .map((k) => ({
+                  key: k.actualKey,
+                  code: k.physicalCode!,
+                  shiftKey: Boolean(k.shiftKey),
+                }));
 
-          if (path === "/" || path === "/index.html") {
-            const html = readFileSync(join(this.rootDir, "src", "client", "index.html"), "utf-8");
-            return new Response(html, {
-              headers: {
-                "Content-Type": "text/html; charset=utf-8",
-                "Cache-Control": "no-store",
-              },
-            });
-          }
+              const inferred = this.database.mergeObservedKeys(
+                payload.layoutId,
+                observed,
+                this.physicalCodes,
+                "inferred"
+              );
 
-          return new Response("Not Found", { status: 404 });
-        } catch (err) {
-          return this.json({ error: String(err) }, 500);
-        }
-      },
+              return this.json({ id, inferred }, 201);
+            }
+
+            if (path === "/api/layout/infer" && req.method === "POST") {
+              const body = (await req.json()) as {
+                layoutId?: string;
+                samples: ObservedKeySample[];
+              };
+              const layoutId = body.layoutId ?? this.appConfig.defaults.layoutId;
+              const res = this.database.mergeObservedKeys(
+                layoutId,
+                body.samples ?? [],
+                this.physicalCodes,
+                "inferred"
+              );
+              return this.json(res);
+            }
+
+            if (path === "/api/layout/preset" && req.method === "POST") {
+              const body = (await req.json()) as {
+                presetId: string;
+                layoutId?: string;
+              };
+              const preset = this.presets.find((p) => p.id === body.presetId);
+              if (!preset) {
+                return this.json({ error: "Preset not found" }, 404);
+              }
+              const targetId = body.layoutId ?? this.appConfig.defaults.layoutId;
+              const expanded = this.expandPreset(preset, targetId);
+              this.database.saveLayout(expanded);
+              return this.json({ saved: true, layout: expanded });
+            }
+
+            if (path === "/api/analytics/overview" && req.method === "GET") {
+              const layoutId = url.searchParams.get("layoutId") ?? this.appConfig.defaults.layoutId;
+              const overview = await this.analytics.getOverview(layoutId);
+              return this.json(overview);
+            }
+
+            if (path === "/api/analytics/malloy" && req.method === "GET") {
+              return this.json({
+                modelPath: "src/analytics/typing.malloy",
+                modelText: this.analytics.getMalloyModelText(),
+                queries: this.analytics.getAvailableQueries(),
+              });
+            }
+
+            if (path === "/api/analytics/malloy/run" && req.method === "POST") {
+              const body = (await req.json()) as { queryName?: string; customQuery?: string };
+              const custom = body.customQuery?.trim();
+              const presets = this.analytics.getAvailableQueries();
+              const matchedPreset = body.queryName
+                ? presets.find((q) => q.name === body.queryName)
+                : undefined;
+              const result =
+                custom && (!matchedPreset || custom !== matchedPreset.snippet.trim())
+                  ? await this.analytics.runAdhocQuery(custom)
+                  : await this.analytics.runNamedQuery(body.queryName ?? "key_bottlenecks");
+              return this.json(result);
+            }
+
+            if (path === "/api/drill/weakness" && req.method === "GET") {
+              const profile = await this.analytics.getWeaknessProfile();
+              return this.json(this.buildWeaknessDrill(profile));
+            }
+
+            if (path === "/api/layout" && req.method === "GET") {
+              const layoutId = url.searchParams.get("layoutId") ?? this.appConfig.defaults.layoutId;
+              return this.json(this.database.getLayout(layoutId));
+            }
+
+            if (path === "/api/layout" && req.method === "PUT") {
+              const payload = (await req.json()) as KeyboardLayout;
+              if (!payload.id || !payload.name || !Array.isArray(payload.keys)) {
+                return this.json({ error: "Invalid layout JSON" }, 400);
+              }
+              this.database.saveLayout(payload);
+              return this.json({ saved: true, count: payload.keys.length });
+            }
+
+            if (path === "/app.js") {
+              const js = await this.getClientJs();
+              return new Response(js, {
+                headers: {
+                  "Content-Type": "application/javascript; charset=utf-8",
+                  "Cache-Control": "no-store",
+                },
+              });
+            }
+
+            if (path === "/styles.css") {
+              const css = readFileSync(join(this.paths.clientDir, "styles.css"), "utf-8");
+              return new Response(css, {
+                headers: {
+                  "Content-Type": "text/css; charset=utf-8",
+                  "Cache-Control": "no-store",
+                },
+              });
+            }
+
+            if (path === "/" || path === "/index.html") {
+              const html = readFileSync(join(this.paths.clientDir, "index.html"), "utf-8");
+              return new Response(html, {
+                headers: {
+                  "Content-Type": "text/html; charset=utf-8",
+                  "Cache-Control": "no-store",
+                },
+              });
+            }
+
+            return new Response("Not Found", { status: 404 });
+          } catch (err) {
+            return this.json({ error: String(err) }, 500);
+          }
+        },
+      });
+
+    let server: ReturnType<typeof Bun.serve>;
+    try {
+      server = createServer(preferredPort);
+    } catch (err) {
+      if (allowFallbackPort && isAddressInUseError(err)) {
+        server = createServer(0);
+      } else {
+        throw err;
+      }
+    }
+
+    this.httpServer = server;
+    const boundPort = server.port ?? preferredPort;
+    const host = this.paths.mode === "app" ? "127.0.0.1" : "localhost";
+    const baseUrl = `http://${host}:${boundPort}`;
+
+    process.on("SIGINT", () => {
+      void this.shutdown(0);
+    });
+    process.on("SIGTERM", () => {
+      void this.shutdown(0);
     });
 
-    console.log(`Typing Summary running at http://localhost:${server.port}`);
+    appendLog(this.paths.logPath, "info", `Typing Summary (${this.paths.mode}) running at ${baseUrl}`);
+    if (this.paths.autoOpenBrowser) {
+      openBrowser(baseUrl);
+    }
   }
 }
 
-const rootDir = resolve(import.meta.dir, "..", "..");
-const port = Number(Bun.env.PORT ?? 3000);
-const server = new TypingServer(rootDir);
-await server.start(port);
+async function main(): Promise<void> {
+  const devRootDir = resolve(import.meta.dir, "..", "..");
+  const paths = resolveRuntimePaths(devRootDir);
+  const explicitPort = Bun.env.PORT ? Number(Bun.env.PORT) : undefined;
+  const preferredPort =
+    explicitPort !== undefined && Number.isFinite(explicitPort) ? explicitPort : 3000;
+
+  if (paths.mode === "app" && (await probeRunningApp(preferredPort))) {
+    const existingUrl = `http://127.0.0.1:${preferredPort}`;
+    appendLog(paths.logPath, "info", `Existing instance detected at ${existingUrl}`);
+    if (paths.autoOpenBrowser) {
+      openBrowser(existingUrl);
+    }
+    return;
+  }
+
+  try {
+    const server = new TypingServer(paths);
+    await server.start(preferredPort, explicitPort === undefined);
+  } catch (err) {
+    const detail = err instanceof Error ? err.stack ?? err.message : String(err);
+    appendLog(paths.logPath, "error", `Fatal startup error: ${detail}`);
+    process.exit(1);
+  }
+}
+
+await main();
