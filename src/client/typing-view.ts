@@ -727,6 +727,35 @@ export class TypingView {
     }
   }
 
+  private appendDiffText(
+    frag: DocumentFragment,
+    text: string,
+    state: "match" | "mismatch" | "remaining"
+  ): void {
+    let run = "";
+    const flush = () => {
+      if (run.length === 0) return;
+      const span = document.createElement("span");
+      span.dataset.diffState = state;
+      span.textContent = run;
+      frag.appendChild(span);
+      run = "";
+    };
+    for (const ch of text) {
+      if (ch === " ") {
+        flush();
+        const spaceSpan = document.createElement("span");
+        spaceSpan.dataset.diffState = state;
+        spaceSpan.dataset.charKind = "space";
+        spaceSpan.textContent = "␣";
+        frag.appendChild(spaceSpan);
+      } else {
+        run += ch;
+      }
+    }
+    flush();
+  }
+
   private renderImeDiff(typed: string, target: string): void {
     const frag = document.createDocumentFragment();
     let matchLen = 0;
@@ -735,24 +764,15 @@ export class TypingView {
     }
 
     if (matchLen > 0) {
-      const mSpan = document.createElement("span");
-      mSpan.dataset.diffState = "match";
-      mSpan.textContent = target.slice(0, matchLen);
-      frag.appendChild(mSpan);
+      this.appendDiffText(frag, target.slice(0, matchLen), "match");
     }
 
     if (typed.length > matchLen) {
-      const errSpan = document.createElement("span");
-      errSpan.dataset.diffState = "mismatch";
-      errSpan.textContent = typed.slice(matchLen).replace(/ /g, "␣");
-      frag.appendChild(errSpan);
+      this.appendDiffText(frag, typed.slice(matchLen), "mismatch");
     }
 
     if (matchLen < target.length) {
-      const remSpan = document.createElement("span");
-      remSpan.dataset.diffState = "remaining";
-      remSpan.textContent = target.slice(matchLen);
-      frag.appendChild(remSpan);
+      this.appendDiffText(frag, target.slice(matchLen), "remaining");
     }
 
     this.imeDiff.replaceChildren(frag);
