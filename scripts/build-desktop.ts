@@ -124,7 +124,7 @@ async function main(): Promise<void> {
     "--force",
     "--sign",
     identity,
-    join(contentsDir, "MacOS", `typing-summary-server-${triple}`),
+    join(contentsDir, "MacOS", "typing-summary-server"),
   ]);
   runCommandOrThrow(["codesign", "--force", "--sign", identity, "--deep", appBundleDir]);
   runCommandOrThrow(["codesign", "--verify", "--deep", "--strict", appBundleDir]);
