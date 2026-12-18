@@ -17,7 +17,7 @@ interface PackageManifest {
   version: string;
 }
 
-function runCommandOrThrow(cmd: string[], cwd?: string): string {
+export function runCommandOrThrow(cmd: string[], cwd?: string): string {
   const proc = Bun.spawnSync(cmd, {
     cwd,
     stdout: "pipe",
@@ -75,7 +75,7 @@ function buildInfoPlist(version: string): string {
 `;
 }
 
-async function buildStaticClient(projectRoot: string, clientOutDir: string): Promise<void> {
+export async function buildStaticClient(projectRoot: string, clientOutDir: string): Promise<void> {
   const result = await Bun.build({
     entrypoints: [join(projectRoot, "src", "client", "app.ts")],
     target: "browser",
@@ -97,7 +97,7 @@ async function buildStaticClient(projectRoot: string, clientOutDir: string): Pro
   );
 }
 
-async function stageDuckdbExtensions(
+export async function stageDuckdbExtensions(
   extensionsOutDir: string
 ): Promise<{ version: string; platform: string }> {
   const { DuckDBConnection } = await import("@malloydata/db-duckdb");
@@ -161,7 +161,7 @@ async function stageDuckdbExtensions(
   }
 }
 
-async function compileServerBinary(projectRoot: string, executablePath: string): Promise<void> {
+export async function compileServerBinary(projectRoot: string, executablePath: string): Promise<void> {
   const cwd = process.cwd();
   const existingTempFiles = new Set(
     readdirSync(cwd).filter((name) => /^\.[0-9a-f-]+.*\.bun-build$/.test(name))
@@ -189,9 +189,13 @@ async function compileServerBinary(projectRoot: string, executablePath: string):
                 const { existsSync } = require("node:fs");
                 const { createRequire } = require("node:module");
                 const runtimeRequire = createRequire(process.execPath);
-                const frameworksCandidate = resolve(dirname(process.execPath), "..", "Frameworks", "duckdb.node");
-                module.exports = existsSync(frameworksCandidate)
-                  ? runtimeRequire(frameworksCandidate)
+                const candidates = [
+                  resolve(dirname(process.execPath), "..", "Frameworks", "duckdb.node"),
+                  resolve(dirname(process.execPath), "..", "Resources", "Frameworks", "duckdb.node"),
+                ];
+                const bundled = candidates.find((candidate) => existsSync(candidate));
+                module.exports = bundled
+                  ? runtimeRequire(bundled)
                   : runtimeRequire("@duckdb/node-bindings-" + process.platform + "-" + process.arch + "/duckdb.node");
               `,
               loader: "js",
@@ -300,4 +304,6 @@ async function main(): Promise<void> {
   console.log(`Launch: open "${appBundleDir}"`);
 }
 
-await main();
+if (import.meta.main) {
+  await main();
+}
