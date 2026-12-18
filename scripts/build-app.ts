@@ -1,0 +1,303 @@
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+interface PackageManifest {
+  name: string;
+  version: string;
+}
+
+function runCommandOrThrow(cmd: string[], cwd?: string): string {
+  const proc = Bun.spawnSync(cmd, {
+    cwd,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const stdout = new TextDecoder().decode(proc.stdout).trim();
+  const stderr = new TextDecoder().decode(proc.stderr).trim();
+  if (proc.exitCode !== 0) {
+    throw new Error(
+      `Command failed (${proc.exitCode}): ${cmd.join(" ")}\n${stderr || stdout}`
+    );
+  }
+  return stdout;
+}
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+function buildInfoPlist(version: string): string {
+  const safeVersion = escapeXml(version);
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>ja</string>
+  <key>CFBundleDisplayName</key>
+  <string>Typing Summary</string>
+  <key>CFBundleName</key>
+  <string>Typing Summary</string>
+  <key>CFBundleExecutable</key>
+  <string>TypingSummary</string>
+  <key>CFBundleIdentifier</key>
+  <string>io.iotaish.typing-summary</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>${safeVersion}</string>
+  <key>CFBundleVersion</key>
+  <string>${safeVersion}</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>13.0</string>
+  <key>LSUIElement</key>
+  <true/>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+</dict>
+</plist>
+`;
+}
+
+async function buildStaticClient(projectRoot: string, clientOutDir: string): Promise<void> {
+  const result = await Bun.build({
+    entrypoints: [join(projectRoot, "src", "client", "app.ts")],
+    target: "browser",
+    format: "esm",
+    minify: true,
+  });
+  if (!result.success) {
+    const details = result.logs.map((log) => log.message).join("\n");
+    throw new Error(`Client build failed:\n${details}`);
+  }
+  await Bun.write(join(clientOutDir, "app.js"), result.outputs[0]);
+  copyFileSync(
+    join(projectRoot, "src", "client", "index.html"),
+    join(clientOutDir, "index.html")
+  );
+  copyFileSync(
+    join(projectRoot, "src", "client", "styles.css"),
+    join(clientOutDir, "styles.css")
+  );
+}
+
+async function stageDuckdbExtensions(
+  extensionsOutDir: string
+): Promise<{ version: string; platform: string }> {
+  const { DuckDBConnection } = await import("@malloydata/db-duckdb");
+  const stagingDir = mkdtempSync(join(tmpdir(), "typing-summary-duckdb-ext-"));
+  const userExtDir = join(homedir(), ".duckdb", "extensions");
+
+  try {
+    if (existsSync(userExtDir)) {
+      cpSync(userExtDir, stagingDir, { recursive: true });
+    }
+
+    const conn = new DuckDBConnection({
+      name: "duckdb",
+      extensionDirectory: stagingDir,
+    });
+
+    try {
+      const versionRes = await conn.runSQL("PRAGMA version;");
+      const platformRes = await conn.runSQL("PRAGMA platform;");
+      const version = String(versionRes.rows[0]?.library_version ?? "");
+      const platform = String(platformRes.rows[0]?.platform ?? "");
+      if (!version || !platform) {
+        throw new Error("Could not detect DuckDB version/platform");
+      }
+
+      try {
+        await conn.runSQL("LOAD sqlite;");
+      } catch {
+        await conn.runSQL("INSTALL sqlite; LOAD sqlite;");
+      }
+
+      try {
+        await conn.runSQL("LOAD httpfs;");
+      } catch {
+        try {
+          await conn.runSQL("INSTALL httpfs; LOAD httpfs;");
+        } catch (err) {
+          console.warn("[build-app] Optional DuckDB extension httpfs skipped:", err);
+        }
+      }
+
+      const stagedTarget = join(stagingDir, version, platform);
+      const bundleTarget = join(extensionsOutDir, version, platform);
+      if (!existsSync(stagedTarget)) {
+        throw new Error(`Expected staged DuckDB extensions at ${stagedTarget}`);
+      }
+      mkdirSync(bundleTarget, { recursive: true });
+      cpSync(stagedTarget, bundleTarget, { recursive: true });
+
+      const sqliteExt = join(bundleTarget, "sqlite_scanner.duckdb_extension");
+      if (!existsSync(sqliteExt)) {
+        throw new Error(`Missing required sqlite_scanner extension at ${sqliteExt}`);
+      }
+
+      return { version, platform };
+    } finally {
+      await conn.close();
+    }
+  } finally {
+    rmSync(stagingDir, { recursive: true, force: true });
+  }
+}
+
+async function compileServerBinary(projectRoot: string, executablePath: string): Promise<void> {
+  const cwd = process.cwd();
+  const existingTempFiles = new Set(
+    readdirSync(cwd).filter((name) => /^\.[0-9a-f-]+.*\.bun-build$/.test(name))
+  );
+
+  try {
+    const result = await Bun.build({
+      entrypoints: [join(projectRoot, "src", "server", "server.ts")],
+      compile: {
+        outfile: executablePath,
+      },
+      minify: true,
+      external: ["@duckdb/node-bindings-*"],
+      plugins: [
+        {
+          name: "duckdb-app-bundle-native",
+          setup(build) {
+            build.onResolve({ filter: /^@duckdb\/node-bindings$/ }, () => ({
+              path: "duckdb-native-loader",
+              namespace: "duckdb-native",
+            }));
+            build.onLoad({ filter: /.*/, namespace: "duckdb-native" }, () => ({
+              contents: `
+                const { dirname, resolve } = require("node:path");
+                const { existsSync } = require("node:fs");
+                const { createRequire } = require("node:module");
+                const runtimeRequire = createRequire(process.execPath);
+                const frameworksCandidate = resolve(dirname(process.execPath), "..", "Frameworks", "duckdb.node");
+                module.exports = existsSync(frameworksCandidate)
+                  ? runtimeRequire(frameworksCandidate)
+                  : runtimeRequire("@duckdb/node-bindings-" + process.platform + "-" + process.arch + "/duckdb.node");
+              `,
+              loader: "js",
+            }));
+          },
+        },
+      ],
+    });
+
+    if (!result.success) {
+      const details = result.logs.map((log) => log.message).join("\n");
+      throw new Error(`Server binary compilation failed:\n${details}`);
+    }
+  } finally {
+    for (const name of readdirSync(cwd)) {
+      if (/^\.[0-9a-f-]+.*\.bun-build$/.test(name) && !existingTempFiles.has(name)) {
+        rmSync(join(cwd, name), { force: true });
+      }
+    }
+  }
+}
+
+async function main(): Promise<void> {
+  if (process.platform !== "darwin") {
+    throw new Error(`build:app only supports macOS (current platform: ${process.platform})`);
+  }
+
+  const projectRoot = resolve(import.meta.dir, "..");
+  const pkg = JSON.parse(
+    readFileSync(join(projectRoot, "package.json"), "utf-8")
+  ) as PackageManifest;
+  const arch = process.arch;
+  const nativeDir = join(
+    projectRoot,
+    "node_modules",
+    "@duckdb",
+    `node-bindings-darwin-${arch}`
+  );
+  const duckdbNodeSrc = join(nativeDir, "duckdb.node");
+  const libDuckdbSrc = join(nativeDir, "libduckdb.dylib");
+
+  if (!existsSync(duckdbNodeSrc) || !existsSync(libDuckdbSrc)) {
+    throw new Error(
+      `DuckDB native binaries for darwin-${arch} not found in ${nativeDir}. Run 'bun install' first.`
+    );
+  }
+
+  const distDir = join(projectRoot, "dist");
+  const appBundleDir = join(distDir, "Typing Summary.app");
+  const contentsDir = join(appBundleDir, "Contents");
+  const macosDir = join(contentsDir, "MacOS");
+  const frameworksDir = join(contentsDir, "Frameworks");
+  const resourcesDir = join(contentsDir, "Resources");
+  const clientOutDir = join(resourcesDir, "client");
+  const configOutDir = join(resourcesDir, "config");
+  const analyticsOutDir = join(resourcesDir, "analytics");
+  const extensionsOutDir = join(resourcesDir, "duckdb-extensions");
+  const executablePath = join(macosDir, "TypingSummary");
+
+  rmSync(appBundleDir, { recursive: true, force: true });
+  mkdirSync(macosDir, { recursive: true });
+  mkdirSync(frameworksDir, { recursive: true });
+  mkdirSync(clientOutDir, { recursive: true });
+  mkdirSync(configOutDir, { recursive: true });
+  mkdirSync(analyticsOutDir, { recursive: true });
+  mkdirSync(extensionsOutDir, { recursive: true });
+
+  console.log("[1/6] Building static client assets...");
+  await buildStaticClient(projectRoot, clientOutDir);
+
+  console.log("[2/6] Copying config and Malloy model resources...");
+  cpSync(join(projectRoot, "config"), configOutDir, { recursive: true });
+  copyFileSync(
+    join(projectRoot, "src", "analytics", "typing.malloy"),
+    join(analyticsOutDir, "typing.malloy")
+  );
+
+  console.log(`[3/6] Bundling DuckDB native bindings (darwin-${arch})...`);
+  const libDuckdbDest = join(frameworksDir, "libduckdb.dylib");
+  const duckdbNodeDest = join(frameworksDir, "duckdb.node");
+  copyFileSync(libDuckdbSrc, libDuckdbDest);
+  copyFileSync(duckdbNodeSrc, duckdbNodeDest);
+
+  console.log("[4/6] Staging DuckDB extensions (sqlite)...");
+  const extInfo = await stageDuckdbExtensions(extensionsOutDir);
+
+  console.log("[5/6] Compiling standalone server binary...");
+  await compileServerBinary(projectRoot, executablePath);
+  writeFileSync(join(contentsDir, "Info.plist"), buildInfoPlist(pkg.version), "utf-8");
+
+  const identity = Bun.env.CODESIGN_IDENTITY ?? "-";
+  console.log(`[6/6] Code-signing bundle (identity: ${identity})...`);
+  runCommandOrThrow(["codesign", "--force", "--sign", identity, libDuckdbDest]);
+  runCommandOrThrow(["codesign", "--force", "--sign", identity, duckdbNodeDest]);
+  runCommandOrThrow(["codesign", "--force", "--sign", identity, executablePath]);
+  runCommandOrThrow(["codesign", "--force", "--sign", identity, appBundleDir]);
+  runCommandOrThrow(["codesign", "--verify", "--deep", "--strict", appBundleDir]);
+
+  const sizeOutput = runCommandOrThrow(["du", "-sh", appBundleDir]);
+  const bundleSize = sizeOutput.split(/\s+/)[0] ?? "unknown";
+
+  console.log("");
+  console.log(`Built macOS app bundle: ${appBundleDir}`);
+  console.log(`Bundle size: ${bundleSize}`);
+  console.log(`DuckDB runtime: darwin-${arch}, extensions ${extInfo.version}/${extInfo.platform}`);
+  console.log(`Launch: open "${appBundleDir}"`);
+}
+
+await main();
