@@ -616,6 +616,24 @@ p[data-role="ime-diff"] span[data-diff-state="remaining"] {
   color: var(--ink-faint);
 }
 
+p[data-role="ime-diff"] span[data-char-kind="space"] {
+  display: inline-block;
+  min-width: 0.72em;
+  text-align: center;
+  border-radius: 4px;
+  margin: 0 0.04em;
+  font-size: 0.84em;
+  vertical-align: 0.04em;
+}
+
+p[data-role="ime-diff"] span[data-char-kind="space"][data-diff-state="remaining"] {
+  opacity: 0.65;
+}
+
+p[data-role="ime-diff"] span[data-char-kind="space"][data-diff-state="match"] {
+  opacity: 0.6;
+}
+
 input[data-role="ime-input"] {
   width: 100%;
   font-size: 1.2rem;
