@@ -38,6 +38,19 @@ QWERTY配列はもちろん、カスタム配列（レイヤー・Shift・指担
 
 > `data/*.db*` は `.gitignore` 対象のため、個人の打鍵ログがリポジトリに混入することはありません。
 
+## macOS アプリ（`.app`）ビルド
+
+ローカル実行用の macOS `.app` バンドル（`dist/Typing Summary.app`）をビルドできます。開発時は `bun run dev` で動的ビルドを保ちつつ、`.app` ビルド時はクライアントの事前静的ビルド、`Contents/Frameworks/` への DuckDB ネイティブバイナリ（`duckdb.node` / `libduckdb.dylib`）同梱、`Contents/Resources/duckdb-extensions/` への SQLite 拡張同梱、および ad-hoc コード署名まで一括で行います。
+
+```sh
+bun run build:app
+open "dist/Typing Summary.app"
+```
+
+- **打鍵データベース保存先**: `~/Library/Application Support/typing-summary/typing.db`
+- **サーバーログ**: `~/Library/Logs/TypingSummary/server.log`
+- **署名IDの指定**: デフォルトはローカル ad-hoc 署名（`-`）です。Developer ID 等で署名する場合は `CODESIGN_IDENTITY="..." bun run build:app` を指定してください。
+
 ## 主な機能
 
 - **リアルタイム・リズムストリップ＆登録配列キーボード**: 打鍵テンポ（IKI）をリアルタイムに可視化し、次打鍵ガイドや弱点キー表示、半角スペースの明示（`␣`）でテンポよく練習できます。
