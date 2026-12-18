@@ -22,6 +22,14 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "externalBin": ["binaries/typing-summary-server"],
+    "resources": {
+      "bundle-resources/client": "client",
+      "bundle-resources/config": "config",
+      "bundle-resources/analytics": "analytics",
+      "bundle-resources/duckdb-extensions": "duckdb-extensions",
+      "bundle-resources/Frameworks": "Frameworks"
+    }
   }
 }
