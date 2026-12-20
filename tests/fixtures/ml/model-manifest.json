@@ -1,0 +1,512 @@
+{
+  "schema_version": "1.0.0",
+  "contract_name": "typing-biomechanics-v1",
+  "model_version": "1.0.0",
+  "model_arch": "gru",
+  "selected_model": "gru",
+  "created_at": "2026-12-20T03:41:31.254759+00:00",
+  "onnx_file": "model.onnx",
+  "model_size_bytes": 35444,
+  "onnx_opset": 17,
+  "onnx_max_abs_diff": 3e-08,
+  "scope": {
+    "input_modes": [
+      "romaji"
+    ],
+    "min_session_keystrokes": 30,
+    "window_size": 24,
+    "horizon_k": 3
+  },
+  "clamping_and_validity": {
+    "iki_ms": {
+      "storage_min": 0.0,
+      "storage_max": 10000.0,
+      "valid_min_exclusive": 0.0,
+      "valid_max_exclusive": 2000.0,
+      "valid_min_inclusive": null,
+      "valid_max_inclusive": null
+    },
+    "dwell_ms": {
+      "storage_min": 0.0,
+      "storage_max": 5000.0,
+      "valid_min_exclusive": null,
+      "valid_max_exclusive": null,
+      "valid_min_inclusive": 0.0,
+      "valid_max_inclusive": 2000.0
+    },
+    "flight_ms": {
+      "storage_min": -2000.0,
+      "storage_max": 10000.0,
+      "valid_min_exclusive": null,
+      "valid_max_exclusive": null,
+      "valid_min_inclusive": -1000.0,
+      "valid_max_inclusive": 2000.0
+    }
+  },
+  "baseline_normalization": {
+    "eps_ms": 1.0,
+    "flight_log_scale_ms": 50.0,
+    "min_key_samples": 10,
+    "fallback_hierarchy": [
+      "expected_key",
+      "motion_type",
+      "global",
+      "cold_start"
+    ],
+    "mad_scale_factor": 1.4826,
+    "min_scale_log": 0.15,
+    "clip_z": [
+      -5.0,
+      5.0
+    ],
+    "cold_start_defaults": {
+      "iki_ms": 200.0,
+      "dwell_ms": 85.0,
+      "flight_ms": 115.0
+    },
+    "formulas": {
+      "iki_log_rel": "clip((ln(iki_ms + eps_ms) - baseline_log_iki_median) / max(baseline_log_iki_mad * mad_scale_factor, min_scale_log), clip_z[0], clip_z[1])",
+      "dwell_log_rel": "clip((ln(dwell_ms + eps_ms) - baseline_log_dwell_median) / max(baseline_log_dwell_mad * mad_scale_factor, min_scale_log), clip_z[0], clip_z[1])",
+      "flight_signed_log": "sign(flight_ms) * ln(1 + abs(flight_ms) / flight_log_scale_ms)",
+      "flight_rel": "clip((flight_signed_log - baseline_flight_slog_median) / max(baseline_flight_slog_mad * mad_scale_factor, min_scale_log), clip_z[0], clip_z[1])"
+    }
+  },
+  "categorical_mappings": {
+    "row_indices": {
+      "num": 0,
+      "top": 1,
+      "home": 2,
+      "bottom": 3,
+      "thumb": 4,
+      "layer": 2
+    },
+    "row_jump_divisor": 3.0,
+    "motion_types": [
+      "SFB",
+      "ALT",
+      "ROLL",
+      "REPEAT",
+      "UNMAPPED"
+    ],
+    "hands": [
+      "left",
+      "right"
+    ],
+    "fingers": [
+      "pinky",
+      "ring",
+      "middle",
+      "index",
+      "thumb"
+    ]
+  },
+  "tensors": {
+    "seq_features": {
+      "dtype": "float32",
+      "layout": "NCW",
+      "shape": [
+        "batch",
+        23,
+        24
+      ],
+      "padding": "left_zero_with_flag",
+      "channels": [
+        "iki_log_rel",
+        "iki_valid",
+        "dwell_log_rel",
+        "dwell_missing",
+        "flight_rel",
+        "flight_missing",
+        "is_rollover",
+        "is_mistake",
+        "shift_key",
+        "motion_sfb",
+        "motion_alt",
+        "motion_roll",
+        "motion_repeat",
+        "motion_unmapped",
+        "row_jump_abs",
+        "hand_left",
+        "hand_right",
+        "finger_pinky",
+        "finger_ring",
+        "finger_middle",
+        "finger_index",
+        "finger_thumb",
+        "is_padding"
+      ]
+    },
+    "next_key_features": {
+      "dtype": "float32",
+      "shape": [
+        "batch",
+        21
+      ],
+      "features": [
+        "next_motion_sfb",
+        "next_motion_alt",
+        "next_motion_roll",
+        "next_motion_repeat",
+        "next_motion_unmapped",
+        "next_row_jump_abs",
+        "next_needs_shift",
+        "next_hand_left",
+        "next_hand_right",
+        "next_finger_pinky",
+        "next_finger_ring",
+        "next_finger_middle",
+        "next_finger_index",
+        "next_finger_thumb",
+        "next_key_baseline_log_iki",
+        "next_key_baseline_error_rate",
+        "session_progress",
+        "session_elapsed_min",
+        "recent_error_rate_w",
+        "tempo_drift_vs_opening",
+        "dwell_drift_vs_opening"
+      ]
+    },
+    "outputs": {
+      "slip_logit": {
+        "dtype": "float32",
+        "shape": [
+          "batch",
+          1
+        ],
+        "calibration": "sigmoid(slip_logit / temperature)"
+      },
+      "next_log_iki_pred": {
+        "dtype": "float32",
+        "shape": [
+          "batch",
+          1
+        ],
+        "calibration": null
+      }
+    },
+    "fatigue_score": {
+      "range": [
+        0.0,
+        1.0
+      ],
+      "ema_alpha": 0.2,
+      "weights": {
+        "slip_prob": 0.45,
+        "iki_residual": 0.25,
+        "tempo_drift": 0.2,
+        "dwell_drift": 0.1
+      },
+      "formula": "ema(clip(w_slip * slip_prob + w_res * sigmoid((actual_log_iki - next_log_iki_pred) / 0.5) + w_tempo * sigmoid(tempo_drift_vs_opening) + w_dwell * sigmoid(dwell_drift_vs_opening), 0, 1), ema_alpha)"
+    }
+  },
+  "calibration": {
+    "temperature": 4.999999,
+    "val_ece_before": 0.254251,
+    "val_ece_after": 0.244668,
+    "val_brier_before": 0.256839,
+    "val_brier_after": 0.251297
+  },
+  "baseline": {
+    "key_stats": {
+      "A": {
+        "log_iki_median": 5.5394970828,
+        "log_iki_mad": 0.0961093575,
+        "log_dwell_median": 4.6349231441,
+        "log_dwell_mad": 0.1272507907,
+        "flight_slog_median": 1.3816837486,
+        "flight_slog_mad": 0.0957758503,
+        "error_rate": 0.2857142857,
+        "sample_count": 28
+      },
+      "S": {
+        "log_iki_median": 5.4423311267,
+        "log_iki_mad": 0.1150759179,
+        "log_dwell_median": 4.5861285411,
+        "log_dwell_mad": 0.0740120722,
+        "flight_slog_median": 1.2431153298,
+        "flight_slog_mad": 0.1421548663,
+        "error_rate": 0.1612903226,
+        "sample_count": 31
+      },
+      "a": {
+        "log_iki_median": 5.1764886582,
+        "log_iki_mad": 0.1679889762,
+        "log_dwell_median": 4.5569248734,
+        "log_dwell_mad": 0.2322625561,
+        "flight_slog_median": 0.9093869556,
+        "flight_slog_mad": 0.3085479238,
+        "error_rate": 0.04,
+        "sample_count": 25
+      },
+      "d": {
+        "log_iki_median": 5.1903423249,
+        "log_iki_mad": 0.1307898906,
+        "log_dwell_median": 4.4879619851,
+        "log_dwell_mad": 0.206446532,
+        "flight_slog_median": 1.0543444633,
+        "flight_slog_mad": 0.1980815689,
+        "error_rate": 0.0,
+        "sample_count": 22
+      },
+      "e": {
+        "log_iki_median": 5.2641399147,
+        "log_iki_mad": 0.14626587,
+        "log_dwell_median": 4.5618450612,
+        "log_dwell_mad": 0.1137835884,
+        "flight_slog_median": 1.1105408595,
+        "flight_slog_mad": 0.1587139395,
+        "error_rate": 0.0,
+        "sample_count": 21
+      },
+      "f": {
+        "log_iki_median": 5.2514353806,
+        "log_iki_mad": 0.179794437,
+        "log_dwell_median": 4.500254016,
+        "log_dwell_mad": 0.1310711274,
+        "flight_slog_median": 1.0296194172,
+        "flight_slog_mad": 0.2239432315,
+        "error_rate": 0.1,
+        "sample_count": 30
+      },
+      "i": {
+        "log_iki_median": 5.2112332596,
+        "log_iki_mad": 0.0980413772,
+        "log_dwell_median": 4.6043698658,
+        "log_dwell_mad": 0.1549182548,
+        "flight_slog_median": 0.951117189,
+        "flight_slog_mad": 0.2806264122,
+        "error_rate": 0.0526315789,
+        "sample_count": 19
+      },
+      "j": {
+        "log_iki_median": 5.2369737363,
+        "log_iki_mad": 0.1528739481,
+        "log_dwell_median": 4.5701645768,
+        "log_dwell_mad": 0.0912914202,
+        "flight_slog_median": 0.9286144816,
+        "flight_slog_mad": 0.2619690856,
+        "error_rate": 0.0,
+        "sample_count": 21
+      },
+      "k": {
+        "log_iki_median": 5.3004650586,
+        "log_iki_mad": 0.1575021255,
+        "log_dwell_median": 4.6153450228,
+        "log_dwell_mad": 0.128421646,
+        "flight_slog_median": 1.0471659441,
+        "flight_slog_mad": 0.1944900882,
+        "error_rate": 0.08,
+        "sample_count": 25
+      },
+      "l": {
+        "log_iki_median": 5.2848581301,
+        "log_iki_mad": 0.1476097216,
+        "log_dwell_median": 4.6512283284,
+        "log_dwell_mad": 0.2001292835,
+        "flight_slog_median": 0.9893755632,
+        "flight_slog_mad": 0.3161575529,
+        "error_rate": 0.0666666667,
+        "sample_count": 30
+      },
+      "n": {
+        "log_iki_median": 5.275149575,
+        "log_iki_mad": 0.1175606917,
+        "log_dwell_median": 4.6404342162,
+        "log_dwell_mad": 0.1931450954,
+        "flight_slog_median": 0.8188700326,
+        "flight_slog_mad": 0.3323636664,
+        "error_rate": 0.0,
+        "sample_count": 28
+      },
+      "o": {
+        "log_iki_median": 5.1724980617,
+        "log_iki_mad": 0.1781009238,
+        "log_dwell_median": 4.615318517,
+        "log_dwell_mad": 0.1572571961,
+        "flight_slog_median": 0.9252108292,
+        "flight_slog_mad": 0.2360632205,
+        "error_rate": 0.0384615385,
+        "sample_count": 26
+      },
+      "r": {
+        "log_iki_median": 5.2754580724,
+        "log_iki_mad": 0.1147948712,
+        "log_dwell_median": 4.605070181,
+        "log_dwell_mad": 0.1329743492,
+        "flight_slog_median": 1.042465128,
+        "flight_slog_mad": 0.1981674206,
+        "error_rate": 0.04,
+        "sample_count": 25
+      },
+      "s": {
+        "log_iki_median": 5.2915948208,
+        "log_iki_mad": 0.0953101798,
+        "log_dwell_median": 4.577696209,
+        "log_dwell_mad": 0.2032743168,
+        "flight_slog_median": 1.0160998671,
+        "flight_slog_mad": 0.1412146333,
+        "error_rate": 0.1428571429,
+        "sample_count": 21
+      },
+      "t": {
+        "log_iki_median": 5.2009250205,
+        "log_iki_mad": 0.1520225667,
+        "log_dwell_median": 4.6161087123,
+        "log_dwell_mad": 0.049704398,
+        "flight_slog_median": 0.9443159323,
+        "flight_slog_mad": 0.1840135355,
+        "error_rate": 0.0,
+        "sample_count": 19
+      },
+      "u": {
+        "log_iki_median": 5.2429103593,
+        "log_iki_mad": 0.2489465995,
+        "log_dwell_median": 4.6119399093,
+        "log_dwell_mad": 0.1485449663,
+        "flight_slog_median": 0.8909838328,
+        "flight_slog_mad": 0.387583018,
+        "error_rate": 0.0,
+        "sample_count": 29
+      }
+    },
+    "motion_stats": {
+      "ALT": {
+        "log_iki_median": 5.2384070865,
+        "log_iki_mad": 0.1328573657,
+        "log_dwell_median": 4.5888375314,
+        "log_dwell_mad": 0.1510214751,
+        "flight_slog_median": 1.0056194218,
+        "flight_slog_mad": 0.1987864769,
+        "error_rate": 0.035,
+        "sample_count": 200
+      },
+      "REPEAT": {
+        "log_iki_median": 5.2814246339,
+        "log_iki_mad": 0.1704359894,
+        "log_dwell_median": 4.605070181,
+        "log_dwell_mad": 0.1422070216,
+        "flight_slog_median": 0.9073710697,
+        "flight_slog_mad": 0.2197638859,
+        "error_rate": 0.0666666667,
+        "sample_count": 30
+      },
+      "ROLL": {
+        "log_iki_median": 5.264346847,
+        "log_iki_mad": 0.1577356269,
+        "log_dwell_median": 4.6306427491,
+        "log_dwell_mad": 0.1447651567,
+        "flight_slog_median": 0.9591265575,
+        "flight_slog_mad": 0.3223578766,
+        "error_rate": 0.0916030534,
+        "sample_count": 131
+      },
+      "SFB": {
+        "log_iki_median": 5.5274827502,
+        "log_iki_mad": 0.1052690638,
+        "log_dwell_median": 4.5288289527,
+        "log_dwell_mad": 0.1060941914,
+        "flight_slog_median": 1.4415398353,
+        "flight_slog_mad": 0.0773377207,
+        "error_rate": 0.1714285714,
+        "sample_count": 35
+      },
+      "UNMAPPED": {
+        "log_iki_median": 5.2747926328,
+        "log_iki_mad": 0.1561525528,
+        "log_dwell_median": 4.3820266347,
+        "log_dwell_mad": 0.0589762051,
+        "flight_slog_median": 1.0293336621,
+        "flight_slog_mad": 0.2560900887,
+        "error_rate": 0.0,
+        "sample_count": 4
+      }
+    },
+    "global_stats": {
+      "log_iki_median": 5.2747926328,
+      "log_iki_mad": 0.1561525528,
+      "log_dwell_median": 4.6017140687,
+      "log_dwell_mad": 0.1489737477,
+      "flight_slog_median": 1.0293336621,
+      "flight_slog_mad": 0.2560900887,
+      "error_rate": 0.0675,
+      "sample_count": 400
+    },
+    "cold_start_stats": {
+      "log_iki_median": 5.3033049081,
+      "log_iki_mad": 0.25,
+      "log_dwell_median": 4.4543472963,
+      "log_dwell_mad": 0.2,
+      "flight_slog_median": 1.1939224685,
+      "flight_slog_mad": 0.35,
+      "error_rate": 0.04,
+      "sample_count": 0
+    }
+  },
+  "benchmark": {
+    "split": {
+      "train_sessions": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "val_sessions": [
+        5,
+        6
+      ],
+      "test_sessions": [
+        7,
+        8
+      ],
+      "train_samples": 396,
+      "val_samples": 198,
+      "test_samples": 198
+    },
+    "models": {
+      "rule_based": {
+        "model_name": "rule_based",
+        "pr_auc": 0.203441,
+        "roc_auc": 0.506944,
+        "brier_score": 0.174128,
+        "ece": 0.146307,
+        "iki_mae": 0.846764,
+        "iki_rmse": 1.093678,
+        "positive_rate": 0.185567,
+        "sample_count": 194
+      },
+      "gbdt_hist": {
+        "model_name": "gbdt_hist",
+        "pr_auc": 0.184131,
+        "roc_auc": 0.468003,
+        "brier_score": 0.177654,
+        "ece": 0.138981,
+        "iki_mae": 0.694212,
+        "iki_rmse": 0.896191,
+        "positive_rate": 0.185567,
+        "sample_count": 194
+      },
+      "tcn": {
+        "model_name": "tcn",
+        "pr_auc": 0.163884,
+        "roc_auc": 0.404712,
+        "brier_score": 0.254562,
+        "ece": 0.320523,
+        "iki_mae": 0.814975,
+        "iki_rmse": 1.075416,
+        "positive_rate": 0.185567,
+        "sample_count": 194
+      },
+      "gru": {
+        "model_name": "gru",
+        "pr_auc": 0.192634,
+        "roc_auc": 0.452883,
+        "brier_score": 0.251242,
+        "ece": 0.31615,
+        "iki_mae": 0.806872,
+        "iki_rmse": 1.065981,
+        "positive_rate": 0.185567,
+        "sample_count": 194
+      }
+    }
+  }
+}

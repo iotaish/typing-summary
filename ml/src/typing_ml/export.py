@@ -42,9 +42,9 @@ def _serialize_stroke(row_obj: Any) -> dict[str, Any]:
         "actualKey": row_obj.actual_key,
         "isCorrect": row_obj.is_correct == 1,
         "prevKey": row_obj.prev_key,
-        "ikiMs": round(row_obj.iki_ms, 4),
-        "dwellMs": None if row_obj.dwell_ms is None else round(row_obj.dwell_ms, 4),
-        "flightMs": None if row_obj.flight_ms is None else round(row_obj.flight_ms, 4),
+        "ikiMs": round(row_obj.iki_ms, 6),
+        "dwellMs": None if row_obj.dwell_ms is None else round(row_obj.dwell_ms, 6),
+        "flightMs": None if row_obj.flight_ms is None else round(row_obj.flight_ms, 6),
         "shiftKey": row_obj.shift_key == 1,
         "hand": row_obj.hand,
         "finger": row_obj.finger,
@@ -144,7 +144,7 @@ def _build_golden_vectors(
                     "session_id": session.session_id,
                     "step_index": t,
                     "total_strokes": len(session.rows),
-                    "elapsed_ms": round(elapsed_arr[t], 4),
+                    "elapsed_ms": round(elapsed_arr[t], 6),
                     "raw_window": [_serialize_stroke(r) for r in session.rows[start : t + 1]],
                     "next_stroke": _serialize_stroke(session.rows[t + 1]),
                     "seq_features": _round_list(extracted.seq_features[t]),
@@ -158,6 +158,68 @@ def _build_golden_vectors(
                 }
             )
     return vectors
+
+
+def _build_streaming_session(
+    model: TypingRiskModel,
+    contract: FeatureContract,
+    baseline: PersonalBaseline,
+    sample_sessions: list[SessionSequence],
+    temperature: float,
+    max_strokes: int = 32,
+) -> dict[str, Any] | None:
+    extractor = FeatureExtractor(contract, baseline)
+    for session in sample_sessions:
+        if len(session.rows) < 2:
+            continue
+        limit = min(len(session.rows), max_strokes)
+        extracted = extractor.extract_session(session)
+        n_steps = limit - 1
+        logits, iki_preds = predict_pytorch(model, extracted)
+        probs = sigmoid_probs(logits, temperature)
+        actual_ikis = [float(extracted.y_next_log_iki[i]) for i in range(n_steps)]
+        tempo_drifts = [float(extracted.next_key_features[i, 19]) for i in range(n_steps)]
+        dwell_drifts = [float(extracted.next_key_features[i, 20]) for i in range(n_steps)]
+        fatigues = compute_fatigue_series(
+            [float(p) for p in probs[:n_steps]],
+            actual_ikis,
+            [float(v) for v in iki_preds[:n_steps]],
+            tempo_drifts,
+            dwell_drifts,
+            contract,
+        )
+
+        cum_ms = 0.0
+        elapsed_arr: list[float] = []
+        for idx, row in enumerate(session.rows[:limit]):
+            if idx > 0 and math.isfinite(row.iki_ms):
+                cum_ms += max(
+                    0.0, min(row.iki_ms, contract.clamping_and_validity.iki_ms.storage_max)
+                )
+            elapsed_arr.append(cum_ms)
+
+        steps: list[dict[str, Any]] = []
+        for t in range(n_steps):
+            steps.append(
+                {
+                    "step_index": t,
+                    "elapsed_ms": round(elapsed_arr[t], 6),
+                    "actual_next_log_iki": float(round(actual_ikis[t], 7)),
+                    "next_key_features": _round_list(extracted.next_key_features[t]),
+                    "expected": {
+                        "slip_logit": float(round(float(logits[t]), 7)),
+                        "slip_prob": float(round(float(probs[t]), 7)),
+                        "next_log_iki_pred": float(round(float(iki_preds[t]), 7)),
+                        "fatigue_score": float(round(fatigues[t], 7)),
+                    },
+                }
+            )
+        return {
+            "session_id": session.session_id,
+            "strokes": [_serialize_stroke(r) for r in session.rows[:limit]],
+            "steps": steps,
+        }
+    return None
 
 
 class ArtifactExporter:
@@ -240,6 +302,13 @@ class ArtifactExporter:
             sample_sessions=sample_sessions,
             temperature=calibration.temperature,
         )
+        streaming_session = _build_streaming_session(
+            model=model,
+            contract=contract,
+            baseline=baseline,
+            sample_sessions=sample_sessions,
+            temperature=calibration.temperature,
+        )
 
         manifest = {
             "schema_version": contract.schema_version,
@@ -265,14 +334,16 @@ class ArtifactExporter:
             json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8"
         )
 
-        golden_payload = {
+        golden_payload: dict[str, Any] = {
             "schema_version": contract.schema_version,
             "model_version": model_version,
             "model_arch": model.model_arch,
-            "temperature": round(calibration.temperature, 6),
+            "temperature": round(calibration.temperature, 10),
             "atol": PARITY_ATOL,
             "vectors": golden_vectors,
         }
+        if streaming_session is not None:
+            golden_payload["streaming_session"] = streaming_session
         golden_path.write_text(
             json.dumps(golden_payload, indent=2, ensure_ascii=False), encoding="utf-8"
         )

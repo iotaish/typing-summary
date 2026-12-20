@@ -67,13 +67,13 @@ class BaselineStats:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "log_iki_median": round(self.log_iki_median, 6),
-            "log_iki_mad": round(self.log_iki_mad, 6),
-            "log_dwell_median": round(self.log_dwell_median, 6),
-            "log_dwell_mad": round(self.log_dwell_mad, 6),
-            "flight_slog_median": round(self.flight_slog_median, 6),
-            "flight_slog_mad": round(self.flight_slog_mad, 6),
-            "error_rate": round(self.error_rate, 6),
+            "log_iki_median": round(self.log_iki_median, 10),
+            "log_iki_mad": round(self.log_iki_mad, 10),
+            "log_dwell_median": round(self.log_dwell_median, 10),
+            "log_dwell_mad": round(self.log_dwell_mad, 10),
+            "flight_slog_median": round(self.flight_slog_median, 10),
+            "flight_slog_mad": round(self.flight_slog_mad, 10),
+            "error_rate": round(self.error_rate, 10),
             "sample_count": self.sample_count,
         }
 
