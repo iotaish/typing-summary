@@ -102,6 +102,30 @@ bun run mcp
 - **公開ツール**: `list_views`, `get_model_schema`, `run_view`, `run_malloy_query`（事前コンパイル検証・危険構文遮断・行上限・タイムアウト・修正候補サジェスト付き）, `get_weakness_profile`
 - **公開リソース**: `malloy://model/typing.malloy`
 
+## ローカル分析エージェント（ダッシュボードチャット）
+
+ダッシュボードの「ローカル分析エージェント」カードから、自然言語で打鍵ログを分析できます。Ollama（標準: `http://127.0.0.1:11434/v1`）または LM Studio（予備: `http://127.0.0.1:1234/v1`）等の OpenAI 互換ローカル LLM に接続し、View ルーティング →（必要に応じ）Ad-hoc Malloy 生成・自動修復 → 実測値のみを根拠とする回答合成の 3 段オーケストレーションで動作します。
+
+- **プリセット質問チップ**（`config/app.yaml` の `agent.presetQuestions` で追加可能）と自由入力フォーム
+- **根拠表示**: 回答カード内に実行した Malloy クエリ（折りたたみ）と実測データ表を表示
+- **弱点ドリル連携**: 回答の実測行から提案キー／ビグラムを抽出し、ワンクリックで `POST /api/drill/custom` 経由の弱点特訓ドリルを起動
+- **接続設定 UI**: プロバイダ・エンドポイント URL・モデル名をカード内で切替（`localStorage` に保存）。環境変数 `TYPING_SUMMARY_LLM_*` でも上書き可能
+
+### 自然言語クエリ回帰評価スイート
+
+`evals/questions.yaml` の 20 問について、期待 View 選択率・Malloy 実行成功率・実 DB 集計値との数値一致率・根拠性・レイテンシを自動採点する評価スイートです（`evals/scorer.ts`, `evals/run-eval.ts`）。プロンプトやローカル LLM モデルを切り替えた際の精度劣化を検知するために使用します。
+
+```sh
+# モック LLM で全 20 問を高速採点（CI・回帰確認用）
+bun run eval:agent -- --mock
+
+# 稼働中のローカル LLM で実測評価（モデル指定・レポート保存）
+bun run eval:agent -- --model "minicpm5-15b-a2.5b:latest" --out /tmp/eval-report
+```
+
+- **主なオプション**: `--mock`（決定的モック）、`--limit N`（先頭 N 問のみ）、`--provider ollama|lmstudio|custom`、`--base-url URL`、`--model` / `--models`（カンマ区切りで複数モデル比較）、`--out DIR`（`eval-report.json` / `eval-report.md` を保存）
+- 採点は決定的フィクスチャ DB（`evals/scorer.ts` の `seedEvalFixtureDatabase`）に対して行われ、個人の打鍵ログは使用しません
+
 ## ライセンス・サードパーティ表記
 
 本プロジェクトは [MIT License](LICENSE) の下で公開されています。依存パッケージおよび利用ツール・配列プリセットのライセンス表記は [NOTICE](NOTICE) を参照してください。
