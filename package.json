@@ -13,6 +13,7 @@
     "build:desktop": "bun scripts/build-desktop.ts",
     "typecheck": "bunx tsc --noEmit",
     "test": "bun test",
+    "eval:agent": "bun evals/run-eval.ts",
     "mcp": "bun src/mcp/server.ts",
     "malloy:check": "duckdb -c \"INSTALL sqlite; LOAD sqlite; ATTACH 'data/typing.db' AS typing (TYPE sqlite, READ_ONLY); SHOW ALL TABLES;\""
   },
