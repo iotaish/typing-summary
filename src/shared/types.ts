@@ -29,7 +29,105 @@ export interface AppConfig {
     layoutId: string;
     problemSetId: string;
   };
+  agent?: AgentConfig;
 }
+
+export type LlmProviderId = "ollama" | "lmstudio" | "custom";
+
+export interface AgentProviderConfig {
+  label: string;
+  baseUrl: string;
+  defaultModel: string;
+}
+
+export interface AgentConfig {
+  defaultProvider: LlmProviderId;
+  providers: Record<string, AgentProviderConfig>;
+  temperature: number;
+  maxRepairAttempts: number;
+  requestTimeoutMs: number;
+  defaultRowLimit: number;
+  maxContextRows: number;
+}
+
+export interface LlmRuntimeOverride {
+  provider?: LlmProviderId;
+  baseUrl?: string;
+  model?: string;
+  apiKey?: string;
+  temperature?: number;
+}
+
+export interface LlmHealthStatus {
+  ok: boolean;
+  provider: LlmProviderId;
+  baseUrl: string;
+  configuredModel: string;
+  resolvedModel: string;
+  availableModels: string[];
+  latencyMs: number;
+  error?: string;
+  guidance?: string;
+}
+
+export interface AgentQueryRequest {
+  question: string;
+  provider?: LlmProviderId;
+  baseUrl?: string;
+  model?: string;
+  temperature?: number;
+  limit?: number;
+  stream?: boolean;
+}
+
+export interface AgentTraceStep {
+  step: "routing" | "view_exec" | "adhoc_generate" | "adhoc_exec" | "repair" | "synthesize";
+  ok: boolean;
+  detail: string;
+  query?: string;
+  viewName?: string;
+  rowCount?: number;
+  executionMs?: number;
+  diagnostics?: MalloyDiagnostic[];
+}
+
+export interface AgentQueryResponse {
+  ok: boolean;
+  question: string;
+  answer: string;
+  mode: "view" | "adhoc" | "error";
+  engine?: "malloy-duckdb" | "sqlite";
+  viewName?: string;
+  malloySnippet?: string;
+  rows: Array<Record<string, unknown>>;
+  rowCount: number;
+  truncated: boolean;
+  repairAttempts: number;
+  provider: LlmProviderId;
+  baseUrl: string;
+  model: string;
+  trace: AgentTraceStep[];
+  diagnostics?: MalloyDiagnostic[];
+  error?: string;
+  guidance?: string;
+}
+
+export type AgentStreamEvent =
+  | { type: "status"; step: string; message: string }
+  | { type: "plan"; mode: "view" | "adhoc"; viewName?: string; query?: string; rationale?: string }
+  | {
+      type: "query_result";
+      engine: "malloy-duckdb" | "sqlite";
+      viewName?: string;
+      malloySnippet: string;
+      rows: Array<Record<string, unknown>>;
+      rowCount: number;
+      truncated: boolean;
+      repairAttempts: number;
+    }
+  | { type: "delta"; text: string }
+  | { type: "done"; response: AgentQueryResponse }
+  | { type: "error"; error: string; guidance?: string; response?: AgentQueryResponse };
 
 export interface RomajiTable {
   kana: Record<string, string[]>;

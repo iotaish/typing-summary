@@ -1,6 +1,7 @@
 import { existsSync, appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type {
+  AgentQueryRequest,
   AppConfig,
   CalibrationConfig,
   FingerName,
@@ -8,6 +9,7 @@ import type {
   KeyboardLayout,
   KeyMappingEntry,
   LayoutPresetDefinition,
+  LlmProviderId,
   ObservedKeySample,
   PhysicalCodeSpec,
   ProblemSet,
@@ -15,6 +17,8 @@ import type {
   SessionSubmission,
   WeaknessTargetBaseline,
 } from "../shared/types.ts";
+import { OpenAiCompatLlmClient } from "./agent/llm-client.ts";
+import { LocalAnalyticsOrchestrator } from "./agent/orchestrator.ts";
 import { MalloyAnalyticsService } from "./analytics.ts";
 import { TypingDatabase } from "./db.ts";
 import { resolveRuntimePaths, syncMissingFiles, type RuntimePaths } from "./paths.ts";
@@ -91,6 +95,8 @@ export class TypingServer {
   private readonly calibration: CalibrationConfig;
   private readonly database: TypingDatabase;
   private readonly analytics: MalloyAnalyticsService;
+  private readonly llmClient: OpenAiCompatLlmClient;
+  private readonly agentOrchestrator: LocalAnalyticsOrchestrator;
   private staticClientJsCache: string | null = null;
   private staticWorkerJsCache: string | null = null;
   private httpServer: ReturnType<typeof Bun.serve> | null = null;
@@ -130,6 +136,12 @@ export class TypingServer {
       },
       this.romajiTable,
       this.appConfig
+    );
+    this.llmClient = new OpenAiCompatLlmClient(this.appConfig.agent);
+    this.agentOrchestrator = new LocalAnalyticsOrchestrator(
+      this.analytics,
+      this.llmClient,
+      this.appConfig.agent
     );
   }
 
@@ -493,6 +505,74 @@ export class TypingServer {
                   ? await this.analytics.runAdhocQuery(custom, { limit: body.limit })
                   : await this.analytics.runNamedQuery(body.queryName ?? "key_bottlenecks");
               return this.json(result);
+            }
+
+            if (path === "/api/agent/health" && req.method === "GET") {
+              const rawProvider = url.searchParams.get("provider")?.trim();
+              const provider =
+                rawProvider === "ollama" || rawProvider === "lmstudio" || rawProvider === "custom"
+                  ? (rawProvider as LlmProviderId)
+                  : undefined;
+              const baseUrl = url.searchParams.get("baseUrl")?.trim() || undefined;
+              const model = url.searchParams.get("model")?.trim() || undefined;
+              const health = await this.llmClient.checkHealth({
+                ...(provider ? { provider } : {}),
+                ...(baseUrl ? { baseUrl } : {}),
+                ...(model ? { model } : {}),
+              });
+              return this.json(health);
+            }
+
+            if (path === "/api/agent/query" && req.method === "POST") {
+              const body = (await req.json()) as Partial<AgentQueryRequest>;
+              const question = typeof body.question === "string" ? body.question.trim() : "";
+              if (!question) {
+                return this.json({ ok: false, error: "question is required" }, 400);
+              }
+              const agentReq: AgentQueryRequest = {
+                question,
+                ...(body.provider ? { provider: body.provider } : {}),
+                ...(body.baseUrl ? { baseUrl: body.baseUrl } : {}),
+                ...(body.model ? { model: body.model } : {}),
+                ...(body.temperature !== undefined ? { temperature: body.temperature } : {}),
+                ...(body.limit !== undefined ? { limit: body.limit } : {}),
+                ...(body.stream !== undefined ? { stream: body.stream } : {}),
+              };
+              const wantsStream =
+                agentReq.stream === true ||
+                (req.headers.get("Accept") ?? "").includes("text/event-stream");
+
+              if (wantsStream) {
+                const orchestrator = this.agentOrchestrator;
+                const encoder = new TextEncoder();
+                const stream = new ReadableStream({
+                  async start(controller) {
+                    try {
+                      for await (const event of orchestrator.queryStream(agentReq)) {
+                        controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+                      }
+                    } catch (err) {
+                      const message = err instanceof Error ? err.message : String(err);
+                      controller.enqueue(
+                        encoder.encode(`data: ${JSON.stringify({ type: "error", error: message })}\n\n`)
+                      );
+                    } finally {
+                      controller.close();
+                    }
+                  },
+                });
+                return new Response(stream, {
+                  headers: {
+                    "Content-Type": "text/event-stream; charset=utf-8",
+                    "Cache-Control": "no-store",
+                    Connection: "keep-alive",
+                  },
+                });
+              }
+
+              const result = await this.agentOrchestrator.query(agentReq);
+              const status = result.ok ? 200 : result.guidance ? 503 : 422;
+              return this.json(result, status);
             }
 
             if (path === "/api/drill/weakness" && req.method === "GET") {
