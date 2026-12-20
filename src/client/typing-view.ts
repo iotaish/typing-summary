@@ -9,6 +9,7 @@ import type {
   RomajiTable,
   SessionSubmission,
 } from "../shared/types.ts";
+import { KeystrokeBiomechanicsTracker } from "./biomechanics.ts";
 import { RomajiAutomaton } from "./engine.ts";
 import { TactileAudioEngine, type SoundProfile } from "./sound.ts";
 
@@ -31,6 +32,7 @@ function medianOf(values: number[]): number {
 export class TypingView {
   private readonly automaton: RomajiAutomaton;
   private readonly audio: TactileAudioEngine;
+  private readonly biomechanics = new KeystrokeBiomechanicsTracker();
   private readonly callbacks: TypingViewCallbacks;
   private problems: ProblemSet[] = [];
   private currentSet: ProblemSet | null = null;
@@ -284,7 +286,14 @@ export class TypingView {
       }
     });
 
+    window.addEventListener("blur", () => {
+      this.biomechanics.onWindowBlur();
+    });
+
     window.addEventListener("keyup", (event) => {
+      if (this.started && this.resultCard.dataset.visible !== "true") {
+        this.biomechanics.onKeyUp(performance.now(), event.code, event.key);
+      }
       if (event.key === "Shift") {
         this.stage.dataset.shift = "false";
         const shiftEl = this.liveKeyMap.get("shift");
@@ -625,6 +634,7 @@ export class TypingView {
     this.recentIkis = [];
     this.keystrokes = [];
     this.kanaAttempts = [];
+    this.biomechanics.reset();
 
     document.body.dataset.typingFocus = "false";
     this.stage.dataset.state = "idle";
@@ -961,6 +971,7 @@ export class TypingView {
       shiftKey: event.shiftKey,
     };
     this.keystrokes.push(record);
+    this.biomechanics.onKeyDown(record, now, event.code, event.key);
 
     this.prevKey = recordedKey;
     this.lastKeyPerfMs = now;
@@ -1125,7 +1136,7 @@ export class TypingView {
     this.seqNo += 1;
     this.tokenKeyCount += 1;
 
-    this.keystrokes.push({
+    const record: KeystrokeRecord = {
       sentenceIndex: this.sentenceIndex,
       seqNo: this.seqNo,
       expectedKey: result.accepted ? event.key : result.expectedChar,
@@ -1138,7 +1149,9 @@ export class TypingView {
       kanaContext: currToken.kana,
       physicalCode: event.code,
       shiftKey: event.shiftKey,
-    });
+    };
+    this.keystrokes.push(record);
+    this.biomechanics.onKeyDown(record, now, event.code, event.key);
 
     const pan = this.getPanForKey(event.key);
 

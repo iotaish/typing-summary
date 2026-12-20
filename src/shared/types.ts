@@ -142,6 +142,8 @@ export interface KeystrokeRecord {
   isCorrect: boolean;
   prevKey: string | null;
   ikiMs: number;
+  dwellMs?: number | null;
+  flightMs?: number | null;
   keyCategory: KeyCategory;
   quartile: number;
   kanaContext: string;
