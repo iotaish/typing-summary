@@ -1,0 +1,245 @@
+- id: v01-key-bottlenecks
+  category: view_routing
+  question: "ミス率が高い・遅い苦手なキーを教えて"
+  expectedMode: view
+  expectedViews:
+    - key_bottlenecks
+  referenceMalloy: "run: keystrokes -> key_bottlenecks"
+  keyField: expected_key
+  numericFields:
+    - press_count
+    - mistake_count
+    - error_rate
+    - median_iki_ms
+
+- id: v02-bigram-bottlenecks
+  category: view_routing
+  question: "一番遅い運指（2-gram遷移）はどれ？"
+  expectedMode: view
+  expectedViews:
+    - bigram_bottlenecks
+  referenceMalloy: "run: keystrokes -> bigram_bottlenecks"
+  keyField: expected_key
+  numericFields:
+    - press_count
+    - median_iki_ms
+
+- id: v03-confusion-matrix
+  category: view_routing
+  question: "どのキーをどのキーと打ち間違えやすいか（混同行列）を教えて"
+  expectedMode: view
+  expectedViews:
+    - confusion_matrix
+  referenceMalloy: "run: keystrokes -> confusion_matrix"
+  keyField: expected_key
+  numericFields:
+    - mistake_count
+
+- id: v04-fatigue-curve
+  category: view_routing
+  question: "前半（Q1）と後半（Q4）でどう疲れている？疲労カーブを見せて"
+  expectedMode: view
+  expectedViews:
+    - fatigue_curve
+    - fatigue_by_session
+  referenceMalloy: "run: keystrokes -> fatigue_curve"
+  keyField: quartile
+  numericFields:
+    - press_count
+    - median_iki_ms
+    - error_rate
+
+- id: v05-shift-drop
+  category: view_routing
+  question: "Shift 落ちが原因のミスが多いキーは？"
+  expectedMode: view
+  expectedViews:
+    - shift_drop_mistakes
+  referenceMalloy: "run: keystrokes -> shift_drop_mistakes"
+  keyField: expected_key
+  numericFields:
+    - mistake_count
+
+- id: v06-error-class
+  category: view_routing
+  question: "ミスをエラー分類別（error_class）に集計すると何が一番多い？"
+  expectedMode: view
+  expectedViews:
+    - error_class_breakdown
+  referenceMalloy: "run: keystrokes -> error_class_breakdown"
+  keyField: error_class
+  numericFields:
+    - mistake_count
+
+- id: v07-motion-breakdown
+  category: view_routing
+  question: "モーションタイプ別（SFB / ALT / ROLL）の速度とエラー率を比較して"
+  expectedMode: view
+  expectedViews:
+    - motion_breakdown
+  referenceMalloy: "run: keystrokes -> motion_breakdown"
+  keyField: motion_type
+  numericFields:
+    - press_count
+    - median_iki_ms
+    - error_rate
+
+- id: v08-row-breakdown
+  category: view_routing
+  question: "キーボードの段別（home / top / bottom）の打鍵速度とミス率は？"
+  expectedMode: view
+  expectedViews:
+    - row_breakdown
+  referenceMalloy: "run: keystrokes -> row_breakdown"
+  keyField: row_group
+  numericFields:
+    - press_count
+    - median_iki_ms
+    - error_rate
+
+- id: v09-row-jump
+  category: view_routing
+  question: "段をまたぐ移動（row_jump）で遅いパターンはどれ？"
+  expectedMode: view
+  expectedViews:
+    - row_jump_breakdown
+  referenceMalloy: "run: keystrokes -> row_jump_breakdown"
+  keyField: row_jump
+  numericFields:
+    - press_count
+    - avg_iki_ms
+
+- id: v10-finger-error
+  category: view_routing
+  question: "手・指・エラー分類別のミス内訳を見せて"
+  expectedMode: view
+  expectedViews:
+    - finger_error_breakdown
+  referenceMalloy: "run: keystrokes -> finger_error_breakdown"
+  keyField: error_class
+  numericFields:
+    - mistake_count
+
+- id: v11-dwell-flight
+  category: view_routing
+  question: "モーション別の dwell 時間・flight 時間・ロールオーバー率を教えて"
+  expectedMode: view
+  expectedViews:
+    - dwell_flight_summary
+  referenceMalloy: "run: keystrokes -> dwell_flight_summary"
+  keyField: motion_type
+  numericFields:
+    - press_count
+    - dwell_sample_count
+    - median_dwell_ms
+    - rollover_rate
+
+- id: v12-category-breakdown
+  category: view_routing
+  question: "文字カテゴリ別（alpha / number / symbol など）の速度とミス率を比較して"
+  expectedMode: view
+  expectedViews:
+    - category_breakdown
+  referenceMalloy: "run: keystrokes -> category_breakdown"
+  keyField: key_category
+  numericFields:
+    - press_count
+    - median_iki_ms
+
+- id: v13-recent-sessions
+  category: view_routing
+  question: "直近の練習セッション一覧と KPS・正誤率を見せて"
+  expectedMode: view
+  expectedViews:
+    - recent_sessions
+    - session_trend
+  referenceMalloy: "run: sessions -> recent_sessions"
+  keyField: id
+  numericFields:
+    - kps
+    - key_count
+    - mistake_count
+
+- id: v14-yoon-vs-single
+  category: view_routing
+  question: "拗音（2文字かな）と単一かなの打鍵効率を比較して"
+  expectedMode: view
+  expectedViews:
+    - yoon_vs_single_kana
+  referenceMalloy: "run: kana_attempts -> yoon_vs_single_kana"
+  keyField: kana_group
+  numericFields:
+    - sample_count
+    - avg_ms
+
+- id: a01-left-hand-errors
+  category: adhoc_malloy
+  question: "左手キーだけに絞って、キー別の打鍵回数・ミス数・エラー率をエラー率順で上位10件出して"
+  expectedMode: adhoc
+  expectedViews: []
+  referenceMalloy: "run: keystrokes -> { where: is_valid_iki and layout.hand = 'left'; group_by: expected_key; aggregate: press_count, mistake_count, error_rate; order_by: error_rate desc, press_count desc; limit: 10 }"
+  keyField: expected_key
+  numericFields:
+    - press_count
+    - mistake_count
+    - error_rate
+
+- id: a02-sfb-slow-bigrams
+  category: adhoc_malloy
+  question: "同指連続（SFB）だけに限定した 2-gram のうち中央値 IKI が遅い順に上位10件集計して"
+  expectedMode: adhoc
+  expectedViews: []
+  referenceMalloy: "run: keystrokes -> { where: is_valid_iki and motion_type = 'SFB'; group_by: prev_key, expected_key; aggregate: press_count, median_iki_ms, error_rate; order_by: median_iki_ms desc; limit: 10 }"
+  keyField: expected_key
+  numericFields:
+    - press_count
+    - median_iki_ms
+
+- id: a03-non-home-rows
+  category: adhoc_malloy
+  question: "ホーム段以外（未マップを除く）の段別打鍵回数・ミス数・エラー率・中央値IKIを集計して"
+  expectedMode: adhoc
+  expectedViews: []
+  referenceMalloy: "run: keystrokes -> { where: is_valid_iki and row_group != 'home' and row_group != 'unmapped'; group_by: row_group; aggregate: press_count, mistake_count, error_rate, median_iki_ms; order_by: median_iki_ms desc }"
+  keyField: row_group
+  numericFields:
+    - press_count
+    - mistake_count
+    - median_iki_ms
+
+- id: a04-session-mistakes
+  category: adhoc_malloy
+  question: "セッション ID ごとに打鍵数・ミス数・エラー率・中央値 IKI をミス数が多い順で集計して"
+  expectedMode: adhoc
+  expectedViews: []
+  referenceMalloy: "run: keystrokes -> { where: is_valid_iki; group_by: session_id; aggregate: press_count, mistake_count, error_rate, median_iki_ms; order_by: mistake_count desc; limit: 10 }"
+  keyField: session_id
+  numericFields:
+    - press_count
+    - mistake_count
+    - median_iki_ms
+
+- id: a05-rollover-errors
+  category: adhoc_malloy
+  question: "有効な flight データで、ロールオーバー有無（is_rollover）ごとの打鍵数・ミス数・エラー率・中央値flightを比較して"
+  expectedMode: adhoc
+  expectedViews: []
+  referenceMalloy: "run: keystrokes -> { where: is_valid_flight; group_by: is_rollover; aggregate: press_count, mistake_count, error_rate, median_flight_ms; order_by: is_rollover desc }"
+  keyField: is_rollover
+  numericFields:
+    - press_count
+    - mistake_count
+    - error_rate
+
+- id: a06-shift-vs-nonshift
+  category: adhoc_malloy
+  question: "Shift押下あり・なし（shift_key）別の打鍵回数・ミス数・エラー率・中央値IKIを比較して"
+  expectedMode: adhoc
+  expectedViews:
+    - shift_breakdown
+  referenceMalloy: "run: keystrokes -> { where: is_valid_iki; group_by: shift_key; aggregate: press_count, mistake_count, error_rate, median_iki_ms; order_by: shift_key asc }"
+  keyField: shift_key
+  numericFields:
+    - press_count
+    - mistake_count
+    - median_iki_ms
