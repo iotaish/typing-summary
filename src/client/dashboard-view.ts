@@ -3,8 +3,10 @@ import type {
   FatigueRow,
   KeyMappingEntry,
   MalloyQueryResult,
+  MlStatusResponse,
   SessionSummaryRow,
 } from "../shared/types.ts";
+import type { TypingRiskPredictor } from "./ml/predictor.ts";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -22,7 +24,13 @@ function createSvgElement<K extends keyof SVGElementTagNameMap>(
 export class DashboardView {
   private readonly onRefresh: () => Promise<AnalyticsOverview>;
   private readonly onRunMalloy: (queryName: string, customQuery?: string) => Promise<MalloyQueryResult>;
+  private readonly onFetchMlStatus?: () => Promise<MlStatusResponse>;
+  private predictor: TypingRiskPredictor | null = null;
   private readonly engineBadge: HTMLElement;
+  private readonly mlModelCard: HTMLElement;
+  private readonly mlModelBadge: HTMLElement;
+  private readonly mlModelNote: HTMLElement;
+  private readonly mlMetricNodes: Record<string, HTMLElement>;
   private readonly kpiNodes: Record<string, HTMLElement>;
   private readonly lists: Record<string, HTMLTableSectionElement>;
   private readonly templates: Record<string, HTMLTemplateElement>;
@@ -42,12 +50,25 @@ export class DashboardView {
 
   constructor(
     onRefresh: () => Promise<AnalyticsOverview>,
-    onRunMalloy: (queryName: string, customQuery?: string) => Promise<MalloyQueryResult>
+    onRunMalloy: (queryName: string, customQuery?: string) => Promise<MalloyQueryResult>,
+    onFetchMlStatus?: () => Promise<MlStatusResponse>
   ) {
     this.onRefresh = onRefresh;
     this.onRunMalloy = onRunMalloy;
+    this.onFetchMlStatus = onFetchMlStatus;
 
     this.engineBadge = document.querySelector('[data-role="engine-badge"]')!;
+    this.mlModelCard = document.querySelector('[data-role="ml-model-card"]')!;
+    this.mlModelBadge = document.querySelector('[data-role="ml-model-badge"]')!;
+    this.mlModelNote = document.querySelector('[data-role="ml-model-note"]')!;
+    this.mlMetricNodes = {
+      arch: document.querySelector('[data-ml-metric="arch"]')!,
+      version: document.querySelector('[data-ml-metric="version"]')!,
+      samples: document.querySelector('[data-ml-metric="samples"]')!,
+      size: document.querySelector('[data-ml-metric="size"]')!,
+      prAuc: document.querySelector('[data-ml-metric="prAuc"]')!,
+      latency: document.querySelector('[data-ml-metric="latency"]')!,
+    };
     this.kpiNodes = {
       sessions: document.querySelector('[data-kpi="sessions"]')!,
       keystrokes: document.querySelector('[data-kpi="keystrokes"]')!,
@@ -141,10 +162,58 @@ export class DashboardView {
     });
   }
 
+  public setPredictor(predictor: TypingRiskPredictor): void {
+    this.predictor = predictor;
+    this.updateMlLatency();
+  }
+
+  public updateMlLatency(): void {
+    const stats = this.predictor?.getLatencyStats();
+    this.mlMetricNodes.latency.textContent =
+      stats && stats.count > 0
+        ? `${stats.p50Ms.toFixed(2)} / ${stats.p99Ms.toFixed(2)}ms`
+        : "未計測";
+  }
+
+  private renderMlStatus(status: MlStatusResponse): void {
+    this.mlModelCard.dataset.available = status.available ? "true" : "false";
+    const summary = status.manifestSummary;
+    if (!status.available || !summary) {
+      this.mlModelBadge.textContent = "未配置（フォールバック中）";
+      this.mlMetricNodes.arch.textContent = "-";
+      this.mlMetricNodes.version.textContent = "-";
+      this.mlMetricNodes.samples.textContent = "-";
+      this.mlMetricNodes.size.textContent = "-";
+      this.mlMetricNodes.prAuc.textContent = "-";
+      this.mlModelNote.textContent =
+        "data/ml/ に学習済みモデル（model.onnx / model-manifest.json）を配置すると有効化されます。";
+      this.updateMlLatency();
+      return;
+    }
+
+    this.mlModelBadge.textContent = "ローカル WASM 有効";
+    this.mlMetricNodes.arch.textContent = String(summary.model_arch ?? summary.selected_model ?? "-");
+    this.mlMetricNodes.version.textContent = summary.model_version ? `v${summary.model_version}` : "-";
+    const sampleCount = summary.train_samples ?? summary.global_samples;
+    this.mlMetricNodes.samples.textContent = sampleCount !== undefined ? `${sampleCount}件` : "-";
+    this.mlMetricNodes.size.textContent =
+      summary.model_size_bytes !== undefined
+        ? `${(summary.model_size_bytes / 1024).toFixed(1)} KB`
+        : "-";
+    this.mlMetricNodes.prAuc.textContent =
+      typeof summary.pr_auc === "number" ? summary.pr_auc.toFixed(3) : "-";
+    this.mlModelNote.textContent = summary.created_at ? `作成日時: ${summary.created_at}` : "";
+    this.updateMlLatency();
+  }
+
   public async load(): Promise<void> {
-    const data = await this.onRefresh();
+    const [data, mlStatus] = await Promise.all([
+      this.onRefresh(),
+      this.onFetchMlStatus ? this.onFetchMlStatus().catch(() => null) : Promise.resolve(null),
+    ]);
     this.latestOverview = data;
     this.render(data);
+    if (mlStatus) this.renderMlStatus(mlStatus);
   }
 
   private renderEmpty(target: HTMLTableSectionElement, message: string): void {

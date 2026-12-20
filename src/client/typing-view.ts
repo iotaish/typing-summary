@@ -5,12 +5,19 @@ import type {
   KeyMappingEntry,
   KeystrokeRecord,
   LayoutInferResponse,
+  MlPrediction,
   ProblemSet,
   RomajiTable,
   SessionSubmission,
 } from "../shared/types.ts";
 import { KeystrokeBiomechanicsTracker } from "./biomechanics.ts";
 import { RomajiAutomaton } from "./engine.ts";
+import type { TypingRiskPredictor } from "./ml/predictor.ts";
+import {
+  buildRiskTimelineModel,
+  classifyFatigueLevel,
+  classifyRiskLevel,
+} from "./ml/ui-helpers.ts";
 import { TactileAudioEngine, type SoundProfile } from "./sound.ts";
 
 export interface TypingViewCallbacks {
@@ -34,6 +41,9 @@ export class TypingView {
   private readonly audio: TactileAudioEngine;
   private readonly biomechanics = new KeystrokeBiomechanicsTracker();
   private readonly callbacks: TypingViewCallbacks;
+  private predictor: TypingRiskPredictor | null = null;
+  private mlEnabled = true;
+  private latestPrediction: MlPrediction | null = null;
   private problems: ProblemSet[] = [];
   private currentSet: ProblemSet | null = null;
   private inputMode: InputMode = "romaji";
@@ -100,8 +110,15 @@ export class TypingView {
   private readonly resultSaveStatus: HTMLElement;
   private readonly resultInferStatus: HTMLElement;
   private readonly resultSparkline: HTMLElement;
+  private readonly resultRiskTimeline: HTMLElement;
   private readonly resultDragTop3: HTMLElement;
   private readonly resultDeltaList: HTMLElement;
+  private readonly mlToggleBtn: HTMLButtonElement;
+  private readonly mlAmbient: HTMLElement;
+  private readonly mlRiskFill: HTMLElement;
+  private readonly mlRiskLabel: HTMLOutputElement;
+  private readonly mlFatigueFill: HTMLElement;
+  private readonly mlFatigueLabel: HTMLOutputElement;
   private readonly liveRhythm: HTMLElement;
   private readonly liveKeyboard: HTMLElement;
 
@@ -136,8 +153,15 @@ export class TypingView {
     this.resultSaveStatus = document.querySelector('[data-role="result-save-status"]')!;
     this.resultInferStatus = document.querySelector('[data-role="result-infer-status"]')!;
     this.resultSparkline = document.querySelector('[data-role="result-sparkline"]')!;
+    this.resultRiskTimeline = document.querySelector('[data-role="result-risk-timeline"]')!;
     this.resultDragTop3 = document.querySelector('[data-role="result-drag-top3"]')!;
     this.resultDeltaList = document.querySelector('[data-role="result-delta-list"]')!;
+    this.mlToggleBtn = document.querySelector('[data-action="toggle-ml"]')!;
+    this.mlAmbient = document.querySelector('[data-role="ml-ambient"]')!;
+    this.mlRiskFill = document.querySelector('[data-role="ml-risk-fill"]')!;
+    this.mlRiskLabel = document.querySelector('[data-role="ml-risk-label"]')!;
+    this.mlFatigueFill = document.querySelector('[data-role="ml-fatigue-fill"]')!;
+    this.mlFatigueLabel = document.querySelector('[data-role="ml-fatigue-label"]')!;
     this.liveRhythm = document.querySelector('[data-role="live-rhythm"]')!;
     this.liveKeyboard = document.querySelector('[data-role="live-keyboard"]')!;
 
@@ -207,6 +231,25 @@ export class TypingView {
 
     this.soundSelect.addEventListener("change", () => {
       this.audio.setProfile(this.soundSelect.value as SoundProfile);
+      this.focusActiveInput();
+    });
+
+    try {
+      const savedMl = localStorage.getItem("ts_ml_enabled");
+      if (savedMl === "false") this.mlEnabled = false;
+    } catch {
+      // Ignore storage errors.
+    }
+    this.mlToggleBtn.dataset.enabled = this.mlEnabled ? "true" : "false";
+    this.mlToggleBtn.addEventListener("click", () => {
+      this.mlEnabled = !this.mlEnabled;
+      try {
+        localStorage.setItem("ts_ml_enabled", String(this.mlEnabled));
+      } catch {
+        // Ignore storage errors.
+      }
+      this.syncPredictorStatus();
+      this.highlightNextLiveKey();
       this.focusActiveInput();
     });
 
@@ -385,6 +428,49 @@ export class TypingView {
     if (this.currentSet) {
       this.loadProblemSet(this.currentSet);
     }
+    this.syncPredictorStatus();
+  }
+
+  public setPredictor(predictor: TypingRiskPredictor): void {
+    this.predictor = predictor;
+    if (this.layoutKeys.length > 0) {
+      this.predictor.setLayoutKeys(this.layoutKeys);
+    }
+    this.syncPredictorStatus();
+  }
+
+  public syncPredictorStatus(): void {
+    const status = this.predictor?.getStatus() ?? "unavailable";
+    this.mlToggleBtn.dataset.enabled = this.mlEnabled ? "true" : "false";
+    this.mlToggleBtn.dataset.mlStatus = status;
+    const showAmbient = this.inputMode === "romaji" && this.mlEnabled && status === "ready";
+    this.mlAmbient.dataset.visible = showAmbient ? "true" : "false";
+  }
+
+  private resetAmbientMlDisplay(): void {
+    this.latestPrediction = null;
+    this.mlAmbient.dataset.riskLevel = "low";
+    this.mlAmbient.dataset.fatigueLevel = "low";
+    this.mlRiskFill.style.width = "0%";
+    this.mlFatigueFill.style.width = "0%";
+    this.mlRiskLabel.textContent = "予兆 --";
+    this.mlFatigueLabel.textContent = "疲労 --";
+  }
+
+  private applyLiveMlPrediction(prediction: MlPrediction): void {
+    this.latestPrediction = prediction;
+    const riskLevel = classifyRiskLevel(prediction.slipProb);
+    const fatigueLevel = classifyFatigueLevel(prediction.fatigueScore);
+    const riskPct = Math.round(Math.max(0, Math.min(1, prediction.slipProb)) * 100);
+    const fatiguePct = Math.round(Math.max(0, Math.min(1, prediction.fatigueScore)) * 100);
+
+    this.mlAmbient.dataset.riskLevel = riskLevel;
+    this.mlAmbient.dataset.fatigueLevel = fatigueLevel;
+    this.mlRiskFill.style.width = `${riskPct}%`;
+    this.mlFatigueFill.style.width = `${fatiguePct}%`;
+    this.mlRiskLabel.textContent = `予兆 ${riskPct}%`;
+    this.mlFatigueLabel.textContent = `疲労 ${fatiguePct}%`;
+    this.highlightNextLiveKey();
   }
 
   private enterTypingFocus(): void {
@@ -408,6 +494,7 @@ export class TypingView {
 
   public setLayoutKeys(keys: KeyMappingEntry[]): void {
     this.layoutKeys = keys;
+    this.predictor?.setLayoutKeys(keys);
     this.layoutPanMap.clear();
     for (const k of keys) {
       const col = k.col ?? (k.hand === "left" ? 3 : 8);
@@ -496,18 +583,32 @@ export class TypingView {
   private highlightNextLiveKey(): void {
     for (const el of this.liveKeyMap.values()) {
       el.dataset.next = "false";
+      el.dataset.highRisk = "false";
     }
     if (this.inputMode !== "romaji" || !this.currentSet) return;
     const expected = this.automaton.getPrimaryExpectedChar();
     if (!expected) return;
 
+    const isHighRisk =
+      this.mlEnabled &&
+      this.predictor?.getStatus() === "ready" &&
+      this.latestPrediction !== null &&
+      classifyRiskLevel(this.latestPrediction.slipProb) === "high" &&
+      this.latestPrediction.nextExpectedKey.toLowerCase() === expected.toLowerCase();
+
     const target = this.liveKeyMap.get(expected.toLowerCase());
-    if (target) target.dataset.next = "true";
+    if (target) {
+      target.dataset.next = "true";
+      if (isHighRisk) target.dataset.highRisk = "true";
+    }
 
     const needsShift = /^[A-Z!?%()_+*<>"#$&~|={}:@^]$/.test(expected);
     if (needsShift) {
       const shiftEl = this.liveKeyMap.get("shift");
-      if (shiftEl) shiftEl.dataset.next = "true";
+      if (shiftEl) {
+        shiftEl.dataset.next = "true";
+        if (isHighRisk) shiftEl.dataset.highRisk = "true";
+      }
     }
   }
 
@@ -635,6 +736,9 @@ export class TypingView {
     this.keystrokes = [];
     this.kanaAttempts = [];
     this.biomechanics.reset();
+    this.predictor?.resetSession();
+    this.resetAmbientMlDisplay();
+    this.syncPredictorStatus();
 
     document.body.dataset.typingFocus = "false";
     this.stage.dataset.state = "idle";
@@ -644,6 +748,8 @@ export class TypingView {
     this.resultCard.dataset.visible = "false";
     this.resultInferStatus.textContent = "";
     this.resultSparkline.replaceChildren();
+    this.resultRiskTimeline.replaceChildren();
+    this.resultRiskTimeline.dataset.visible = "false";
     this.resultDragTop3.replaceChildren();
     this.resultDeltaList.replaceChildren();
     this.liveRhythm.replaceChildren();
@@ -1205,6 +1311,7 @@ export class TypingView {
         this.pushRhythmBar(ikiMs, true);
         this.audio.playKey(pan, { key: event.key, ikiMs });
         this.refreshGuide();
+        this.triggerMlPrediction(record);
       }
     } else {
       this.mistakeCount += 1;
@@ -1217,9 +1324,121 @@ export class TypingView {
       this.audio.playMistake(pan);
       this.showMistakeGhost(result.expectedChar, event.key);
       this.flashMistake();
+      this.triggerMlPrediction(record);
     }
 
     this.updateLiveStats();
+  }
+
+  private triggerMlPrediction(record: KeystrokeRecord): void {
+    if (!this.mlEnabled || this.predictor?.getStatus() !== "ready") return;
+    const nextExpected = this.automaton.getPrimaryExpectedChar() || null;
+    if (!nextExpected) return;
+    void this.predictor.onKeystroke(record, nextExpected).then((pred) => {
+      if (pred && this.started && this.resultCard.dataset.visible !== "true") {
+        this.applyLiveMlPrediction(pred);
+      }
+    });
+  }
+
+  private renderResultRiskTimeline(): void {
+    this.resultRiskTimeline.replaceChildren();
+    const predictions = this.predictor?.getHistory() ?? [];
+    if (predictions.length < 2) {
+      this.resultRiskTimeline.dataset.visible = "false";
+      return;
+    }
+
+    const summary = buildRiskTimelineModel(this.keystrokes, predictions);
+    const points = summary.points;
+    if (points.length < 2) {
+      this.resultRiskTimeline.dataset.visible = "false";
+      return;
+    }
+
+    this.resultRiskTimeline.dataset.visible = "true";
+    const svgNS = "http://www.w3.org/2000/svg";
+    const width = 640;
+    const height = 96;
+    const padX = 8;
+    const padY = 10;
+    const usableW = width - padX * 2;
+    const usableH = height - padY * 2;
+    const xAt = (idx: number) => padX + (idx / Math.max(points.length - 1, 1)) * usableW;
+    const yAt = (prob: number) => height - padY - Math.max(0, Math.min(1, prob)) * usableH;
+
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", "予測ミス予兆と疲労推移");
+
+    const thresholdLine = document.createElementNS(svgNS, "line");
+    thresholdLine.setAttribute("x1", String(padX));
+    thresholdLine.setAttribute("x2", String(width - padX));
+    thresholdLine.setAttribute("y1", yAt(0.5).toFixed(1));
+    thresholdLine.setAttribute("y2", yAt(0.5).toFixed(1));
+    thresholdLine.setAttribute("stroke", "var(--border)");
+    thresholdLine.setAttribute("stroke-dasharray", "4 4");
+    svg.appendChild(thresholdLine);
+
+    const riskCoords = points.map((p, i) => `${xAt(i).toFixed(1)},${yAt(p.slipProb).toFixed(1)}`);
+    const areaPath = document.createElementNS(svgNS, "path");
+    areaPath.setAttribute(
+      "d",
+      `M ${xAt(0).toFixed(1)},${(height - padY).toFixed(1)} L ${riskCoords.join(" L ")} L ${xAt(points.length - 1).toFixed(1)},${(height - padY).toFixed(1)} Z`
+    );
+    areaPath.setAttribute("fill", "var(--warn-soft)");
+    areaPath.setAttribute("opacity", "0.75");
+    svg.appendChild(areaPath);
+
+    const fatigueLine = document.createElementNS(svgNS, "polyline");
+    fatigueLine.setAttribute("fill", "none");
+    fatigueLine.setAttribute("stroke", "var(--accent)");
+    fatigueLine.setAttribute("stroke-width", "1.4");
+    fatigueLine.setAttribute("stroke-dasharray", "3 3");
+    fatigueLine.setAttribute(
+      "points",
+      points.map((p, i) => `${xAt(i).toFixed(1)},${yAt(p.fatigueScore).toFixed(1)}`).join(" ")
+    );
+    svg.appendChild(fatigueLine);
+
+    const riskLine = document.createElementNS(svgNS, "polyline");
+    riskLine.setAttribute("fill", "none");
+    riskLine.setAttribute("stroke", "var(--warn)");
+    riskLine.setAttribute("stroke-width", "1.8");
+    riskLine.setAttribute("points", riskCoords.join(" "));
+    svg.appendChild(riskLine);
+
+    points.forEach((p, idx) => {
+      if (!p.isMistake) return;
+      const circle = document.createElementNS(svgNS, "circle");
+      circle.setAttribute("cx", xAt(idx).toFixed(1));
+      circle.setAttribute("cy", yAt(p.slipProb).toFixed(1));
+      circle.setAttribute("r", "3.6");
+      circle.setAttribute("fill", "var(--danger)");
+      const title = document.createElementNS(svgNS, "title");
+      title.textContent = `ミス #${p.strokeIndex + 1}: ${p.expectedKey} ≠ ${p.actualKey} (予兆 ${Math.round(p.slipProb * 100)}%)`;
+      circle.appendChild(title);
+      svg.appendChild(circle);
+    });
+
+    this.resultRiskTimeline.appendChild(svg);
+
+    const manifest = this.predictor?.getManifest();
+    const latency = this.predictor?.getLatencyStats();
+    const caption = document.createElement("figcaption");
+    const parts: string[] = [
+      `ミス前予兆検知: ${summary.flaggedBeforeMistake}/${summary.totalMistakes}件`,
+      `最大予兆 ${Math.round(summary.maxSlipProb * 100)}%`,
+    ];
+    if (manifest) {
+      parts.push(`${manifest.model_arch} v${manifest.model_version}`);
+    }
+    if (latency && latency.count > 0) {
+      parts.push(`遅延 p50 ${latency.p50Ms.toFixed(2)}ms / p99 ${latency.p99Ms.toFixed(2)}ms`);
+    }
+    caption.textContent = parts.join(" · ");
+    this.resultRiskTimeline.appendChild(caption);
   }
 
   private renderResultSparkline(): void {
@@ -1416,6 +1635,7 @@ export class TypingView {
     this.resultFields.keys.textContent = `${totalKeys}`;
     this.resultFields.mistakes.textContent = `${this.mistakeCount}`;
     this.renderResultSparkline();
+    this.renderResultRiskTimeline();
     this.renderResultInsights();
     this.resultCard.dataset.visible = "true";
 

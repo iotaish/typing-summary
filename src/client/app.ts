@@ -7,6 +7,7 @@ import type {
   LayoutInferResponse,
   LayoutPresetDefinition,
   MalloyQueryResult,
+  MlStatusResponse,
   ObservedKeySample,
   ProblemSet,
   RomajiTable,
@@ -15,6 +16,7 @@ import type {
 import { LayoutCalibrationController } from "./calibration-view.ts";
 import { DashboardView } from "./dashboard-view.ts";
 import { LayoutEditorView } from "./layout-view.ts";
+import { TypingRiskPredictor } from "./ml/predictor.ts";
 import { TactileAudioEngine } from "./sound.ts";
 import { TypingView } from "./typing-view.ts";
 
@@ -266,8 +268,20 @@ class TypingApp {
           body: JSON.stringify({ queryName, customQuery }),
         });
         return (await qRes.json()) as MalloyQueryResult;
+      },
+      async () => {
+        const statusRes = await fetch("/api/ml/status");
+        return (await statusRes.json()) as MlStatusResponse;
       }
     );
+
+    const predictor = new TypingRiskPredictor();
+    this.typingView.setPredictor(predictor);
+    this.dashboardView.setPredictor(predictor);
+    void predictor.init().then(() => {
+      this.typingView?.syncPredictorStatus();
+      this.dashboardView?.updateMlLatency();
+    });
 
     const malloyMeta = (await (await fetch("/api/analytics/malloy")).json()) as {
       queries: Array<{ name: string; snippet: string }>;
