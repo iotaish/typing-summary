@@ -8,7 +8,13 @@ import type {
   ConfusionRow,
   FatigueRow,
   KeyBottleneckRow,
+  MalloyFieldSchema,
+  MalloyJoinSchema,
   MalloyQueryResult,
+  MalloySchemaSummary,
+  MalloySourceSchema,
+  MalloyViewFieldSchema,
+  MalloyViewSchema,
   RomajiTable,
   WeaknessTargetBaseline,
 } from "../shared/types.ts";
@@ -25,6 +31,24 @@ function quantile(values: number[], q: number): number {
     return sorted[base] + rest * (sorted[base + 1] - sorted[base]);
   }
   return sorted[base];
+}
+
+function normalizeMalloyValue(value: unknown): unknown {
+  if (typeof value === "bigint") {
+    const asNumber = Number(value);
+    return Number.isSafeInteger(asNumber) ? asNumber : value.toString();
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => normalizeMalloyValue(item));
+  }
+  if (value !== null && typeof value === "object" && !(value instanceof Date)) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = normalizeMalloyValue(v);
+    }
+    return out;
+  }
+  return value;
 }
 
 const MALLOY_SNIPPETS: Record<string, string> = {
@@ -44,7 +68,42 @@ const MALLOY_SNIPPETS: Record<string, string> = {
   layout_biomechanics: "run: keystrokes -> layout_biomechanics",
   mode_breakdown: "run: sessions -> mode_breakdown",
   session_trend: "run: sessions -> trend",
+  recent_sessions: "run: sessions -> recent_sessions",
+  problem_set_comparison: "run: sessions -> problem_set_comparison",
+  hourly_performance: "run: sessions -> hourly_performance",
+  session_comparison: "run: keystrokes -> session_comparison",
+  fatigue_by_session: "run: keystrokes -> fatigue_by_session",
+  finger_error_breakdown: "run: keystrokes -> finger_error_breakdown",
+  dwell_flight_summary: "run: keystrokes -> dwell_flight_summary",
 };
+
+interface CompiledMalloyFieldLike {
+  name: string;
+  isAtomicField(): boolean;
+  isCalculation?(): boolean;
+  isExploreField(): boolean;
+  isQueryField(): boolean;
+  type?: string;
+  tagParse(): { tag: { text(path: string): string | undefined } };
+  turtleDef?: {
+    pipeline?: Array<{
+      limit?: number;
+      outputStruct?: {
+        fields?: Array<{ name: string; type: string }>;
+      };
+    }>;
+  };
+}
+
+interface CompiledMalloyExploreLike {
+  name: string;
+  allFields: CompiledMalloyFieldLike[];
+  tagParse(): { tag: { text(path: string): string | undefined } };
+}
+
+interface CompiledMalloyModelLike {
+  explores: CompiledMalloyExploreLike[];
+}
 
 export interface MalloyAnalyticsOptions {
   malloyPath: string;
@@ -53,6 +112,7 @@ export interface MalloyAnalyticsOptions {
 
 interface RuntimeMalloyDriver {
   runQuery(query: string): Promise<Array<Record<string, unknown>>>;
+  getSchema(): MalloySourceSchema[];
 }
 
 export class MalloyAnalyticsService {
@@ -110,13 +170,20 @@ export class MalloyAnalyticsService {
 
       const runtime = new malloyMod.SingleConnectionRuntime({ connection: duckConn });
       const modelText = readFileSync(this.malloyPath, "utf-8");
+      const modelMaterializer = runtime.loadModel(modelText);
+      const compiledModel = (await modelMaterializer.getModel()) as unknown as CompiledMalloyModelLike;
+      const schemaSources = this.extractSchemaSources(compiledModel);
       this.duckdbConnection = duckConn;
       this.malloyProbeNote = "Malloy (DuckDB SQLite拡張) でリアルタイム集計中";
 
       return {
         async runQuery(query: string): Promise<Array<Record<string, unknown>>> {
-          const result = await runtime.loadQuery(`${modelText}\n${query}`).run();
-          return result.data.toObject() as Array<Record<string, unknown>>;
+          const result = await modelMaterializer.loadQuery(query).run();
+          const rawRows = result.data.toObject() as Array<Record<string, unknown>>;
+          return rawRows.map((row) => normalizeMalloyValue(row) as Record<string, unknown>);
+        },
+        getSchema(): MalloySourceSchema[] {
+          return schemaSources;
         },
       };
     } catch (err) {
@@ -143,6 +210,103 @@ export class MalloyAnalyticsService {
       }
       this.duckdbConnection = null;
     }
+  }
+
+  private extractSchemaSources(model: CompiledMalloyModelLike): MalloySourceSchema[] {
+    return model.explores.map((explore) => {
+      const joins: MalloyJoinSchema[] = [];
+      const dimensions: MalloyFieldSchema[] = [];
+      const measures: MalloyFieldSchema[] = [];
+      const views: MalloyViewSchema[] = [];
+
+      for (const field of explore.allFields) {
+        const description = field.tagParse().tag.text("description");
+        if (field.isExploreField()) {
+          joins.push({
+            name: field.name,
+            ...(description ? { description } : {}),
+          });
+        } else if (field.isQueryField()) {
+          const pipeline = field.turtleDef?.pipeline ?? [];
+          const lastSeg = pipeline[pipeline.length - 1];
+          const outputFields: MalloyViewFieldSchema[] = (lastSeg?.outputStruct?.fields ?? []).map(
+            (of) => ({
+              name: of.name,
+              type: of.type,
+            })
+          );
+          views.push({
+            name: field.name,
+            snippet: `run: ${explore.name} -> ${field.name}`,
+            ...(description ? { description } : {}),
+            outputFields,
+            ...(lastSeg?.limit !== undefined ? { limit: lastSeg.limit } : {}),
+          });
+        } else if (field.isAtomicField()) {
+          const isMeasure = field.isCalculation?.() === true;
+          const entry: MalloyFieldSchema = {
+            name: field.name,
+            kind: isMeasure ? "measure" : "dimension",
+            type: field.type ?? "unknown",
+            ...(description ? { description } : {}),
+          };
+          if (isMeasure) {
+            measures.push(entry);
+          } else {
+            dimensions.push(entry);
+          }
+        }
+      }
+
+      const sourceDescription = explore.tagParse().tag.text("description");
+      return {
+        name: explore.name,
+        ...(sourceDescription ? { description: sourceDescription } : {}),
+        joins,
+        dimensions,
+        measures,
+        views,
+      };
+    });
+  }
+
+  private buildFallbackSchemaSources(): MalloySourceSchema[] {
+    const bySource = new Map<string, MalloyViewSchema[]>();
+    for (const [name, snippet] of Object.entries(MALLOY_SNIPPETS)) {
+      const match = /^run:\s*(\w+)\s*->\s*(\w+)$/.exec(snippet);
+      const sourceName = match?.[1] ?? "unknown";
+      const list = bySource.get(sourceName) ?? [];
+      list.push({
+        name: match?.[2] ?? name,
+        snippet,
+        outputFields: [],
+      });
+      bySource.set(sourceName, list);
+    }
+    return [...bySource.entries()].map(([name, views]) => ({
+      name,
+      joins: [],
+      dimensions: [],
+      measures: [],
+      views,
+    }));
+  }
+
+  public async getModelSchema(): Promise<MalloySchemaSummary> {
+    const driver = await this.tryInitMalloy();
+    if (driver) {
+      return {
+        engine: "malloy-duckdb",
+        modelPath: "src/analytics/typing.malloy",
+        sources: driver.getSchema(),
+      };
+    }
+    return {
+      engine: "sqlite",
+      modelPath: "src/analytics/typing.malloy",
+      note: this.malloyProbeNote,
+      sources: this.buildFallbackSchemaSources(),
+    };
   }
 
   public getMalloyModelText(): string {
@@ -350,32 +514,58 @@ export class MalloyAnalyticsService {
     };
   }
 
+  public runSqliteFallbackQuery(queryName: string): Array<Record<string, unknown>> {
+    return this.runFallbackQuery(queryName);
+  }
+
+  private getKeyLayoutMap(): Map<string, { hand: string; finger: string; row_name: string }> {
+    const rows = this.database.db
+      .query<{ key_id: string; hand: string; finger: string; row_name: string }, []>(
+        "SELECT key_id, hand, finger, row_name FROM key_layout"
+      )
+      .all();
+    return new Map(
+      rows.map((r) => [r.key_id, { hand: r.hand, finger: r.finger, row_name: r.row_name }])
+    );
+  }
+
+  private classifyErrorClass(expectedKey: string, actualKey: string, isCorrect: number): string {
+    if (isCorrect === 1) return "OK";
+    if (expectedKey.toLowerCase() === actualKey.toLowerCase() && expectedKey !== actualKey) {
+      return "SHIFT_DROP";
+    }
+    if (
+      /^[0-9]$/.test(expectedKey) &&
+      /^[0-9]$/.test(actualKey) &&
+      Math.abs(Number(expectedKey) - Number(actualKey)) === 1
+    ) {
+      return "OFF_BY_ONE_NUM";
+    }
+    if ((expectedKey === "." || expectedKey === ",") && ["z", "/", "m"].includes(actualKey)) {
+      return "ROW_MEMORY_DRIFT";
+    }
+    return "OTHER_MISS";
+  }
+
   private runFallbackQuery(queryName: string): Array<Record<string, unknown>> {
     if (queryName === "error_class_breakdown") return this.queryErrorClassBreakdown();
-    if (queryName === "row_jump_breakdown") return this.queryRowJumpBreakdown("custom-default");
+    if (queryName === "row_jump_breakdown") return this.queryRowJumpBreakdown();
     if (queryName === "yoon_vs_single_kana") return this.queryYoonVsSingleKana();
     if (queryName === "mode_breakdown") return this.queryModeBreakdown();
-    if (queryName === "motion_breakdown") return this.queryMotionBreakdown("custom-default");
-    if (queryName === "row_breakdown") return this.queryRowBreakdown("custom-default");
+    if (queryName === "motion_breakdown") return this.queryMotionBreakdown();
+    if (queryName === "row_breakdown") return this.queryRowBreakdown();
     if (queryName === "shift_drop_mistakes") return this.queryShiftDropMistakes();
     if (queryName === "shift_breakdown") return this.queryShiftBreakdown();
+    if (queryName === "key_bottlenecks") return this.queryKeyBottlenecksFallback();
+    if (queryName === "bigram_bottlenecks") return this.queryBigramBottlenecksFallback();
+    if (queryName === "confusion_matrix") return this.queryConfusionMatrixFallback();
+    if (queryName === "fatigue_curve") return this.queryFatigueCurveFallback();
+    if (queryName === "category_breakdown") return this.queryCategoryBreakdownFallback();
+    if (queryName === "layout_biomechanics") return this.queryLayoutBiomechanicsFallback();
+    if (queryName === "session_trend") return this.querySessionTrendFallback();
 
     const overview = this.computeSqliteOverview("custom-default");
     switch (queryName) {
-      case "key_bottlenecks":
-        return overview.keyBottlenecks as unknown as Array<Record<string, unknown>>;
-      case "bigram_bottlenecks":
-        return overview.bigramBottlenecks as unknown as Array<Record<string, unknown>>;
-      case "confusion_matrix":
-        return overview.confusionMatrix as unknown as Array<Record<string, unknown>>;
-      case "fatigue_curve":
-        return overview.fatigueCurve as unknown as Array<Record<string, unknown>>;
-      case "category_breakdown":
-        return overview.categoryBreakdown as unknown as Array<Record<string, unknown>>;
-      case "layout_biomechanics":
-        return overview.layoutBiomechanics as unknown as Array<Record<string, unknown>>;
-      case "session_trend":
-        return overview.sessionTrend as unknown as Array<Record<string, unknown>>;
       case "spelling_efficiency":
         return overview.spellingRecommendations.flatMap((rec) =>
           rec.candidates.map((c) => ({
@@ -392,18 +582,237 @@ export class MalloyAnalyticsService {
     }
   }
 
-  private queryMotionBreakdown(layoutId: string): Array<Record<string, unknown>> {
-    const layout = this.database.getLayout(layoutId);
-    const layoutMap = new Map((layout?.keys ?? []).map((k) => [k.key.toLowerCase(), k]));
+  private queryKeyBottlenecksFallback(): Array<Record<string, unknown>> {
     const rows = this.database.db
-      .query<{ expected_key: string; prev_key: string | null; is_correct: number; iki_ms: number }, []>(
-        "SELECT expected_key, prev_key, is_correct, iki_ms FROM keystrokes WHERE prev_key IS NOT NULL AND prev_key != ''"
+      .query<{ expected_key: string; is_correct: number; iki_ms: number }, []>(
+        "SELECT expected_key, is_correct, iki_ms FROM keystrokes WHERE iki_ms > 0 AND iki_ms < 2000"
       )
       .all();
     const buckets = new Map<string, { ikis: number[]; mistakes: number }>();
     for (const r of rows) {
-      const curr = layoutMap.get(r.expected_key.toLowerCase());
-      const prev = r.prev_key ? layoutMap.get(r.prev_key.toLowerCase()) : undefined;
+      const b = buckets.get(r.expected_key) ?? { ikis: [], mistakes: 0 };
+      b.ikis.push(r.iki_ms);
+      if (r.is_correct === 0) b.mistakes++;
+      buckets.set(r.expected_key, b);
+    }
+    return [...buckets.entries()]
+      .filter(([, d]) => d.ikis.length >= 3)
+      .map(([expected_key, d]) => ({
+        expected_key,
+        press_count: d.ikis.length,
+        mistake_count: d.mistakes,
+        error_rate: Number((d.mistakes / d.ikis.length).toFixed(4)),
+        median_iki_ms: Math.round(quantile(d.ikis, 0.5)),
+        p90_iki_ms: Math.round(quantile(d.ikis, 0.9)),
+      }))
+      .sort((a, b) => b.error_rate - a.error_rate || b.median_iki_ms - a.median_iki_ms)
+      .slice(0, 20);
+  }
+
+  private queryBigramBottlenecksFallback(): Array<Record<string, unknown>> {
+    const layoutMap = this.getKeyLayoutMap();
+    const rows = this.database.db
+      .query<
+        {
+          prev_key: string;
+          expected_key: string;
+          is_correct: number;
+          iki_ms: number;
+          layout_key_id: string;
+          prev_layout_key_id: string;
+        },
+        []
+      >(
+        `SELECT prev_key, expected_key, is_correct, iki_ms, layout_key_id, prev_layout_key_id
+         FROM keystrokes
+         WHERE iki_ms > 0 AND iki_ms < 2000 AND prev_key IS NOT NULL AND prev_key != ''`
+      )
+      .all();
+    const buckets = new Map<
+      string,
+      { prev: string; next: string; ikis: number[]; mistakes: number; sfb: number; alt: number }
+    >();
+    for (const r of rows) {
+      const id = `${r.prev_key}\u0000${r.expected_key}`;
+      const b = buckets.get(id) ?? {
+        prev: r.prev_key,
+        next: r.expected_key,
+        ikis: [],
+        mistakes: 0,
+        sfb: 0,
+        alt: 0,
+      };
+      b.ikis.push(r.iki_ms);
+      if (r.is_correct === 0) b.mistakes++;
+      const curr = layoutMap.get(r.layout_key_id);
+      const prev = layoutMap.get(r.prev_layout_key_id);
+      if (curr && prev) {
+        if (curr.hand !== prev.hand) b.alt++;
+        else if (curr.finger === prev.finger && r.prev_key !== r.expected_key) b.sfb++;
+      }
+      buckets.set(id, b);
+    }
+    return [...buckets.values()]
+      .filter((d) => d.ikis.length >= 2)
+      .map((d) => ({
+        prev_key: d.prev,
+        expected_key: d.next,
+        press_count: d.ikis.length,
+        mistake_count: d.mistakes,
+        error_rate: Number((d.mistakes / d.ikis.length).toFixed(4)),
+        median_iki_ms: Math.round(quantile(d.ikis, 0.5)),
+        p90_iki_ms: Math.round(quantile(d.ikis, 0.9)),
+        sfb_rate: Number((d.sfb / d.ikis.length).toFixed(4)),
+        alt_rate: Number((d.alt / d.ikis.length).toFixed(4)),
+      }))
+      .sort((a, b) => b.median_iki_ms - a.median_iki_ms)
+      .slice(0, 20);
+  }
+
+  private queryConfusionMatrixFallback(): Array<Record<string, unknown>> {
+    const rows = this.database.db
+      .query<{ expected_key: string; actual_key: string }, []>(
+        "SELECT expected_key, actual_key FROM keystrokes WHERE is_correct = 0"
+      )
+      .all();
+    const buckets = new Map<
+      string,
+      { expected_key: string; actual_key: string; error_class: string; mistake_count: number }
+    >();
+    for (const r of rows) {
+      const error_class = this.classifyErrorClass(r.expected_key, r.actual_key, 0);
+      const key = `${r.expected_key}\u0000${r.actual_key}\u0000${error_class}`;
+      const b = buckets.get(key) ?? {
+        expected_key: r.expected_key,
+        actual_key: r.actual_key,
+        error_class,
+        mistake_count: 0,
+      };
+      b.mistake_count++;
+      buckets.set(key, b);
+    }
+    return [...buckets.values()]
+      .sort((a, b) => b.mistake_count - a.mistake_count)
+      .slice(0, 25);
+  }
+
+  private queryFatigueCurveFallback(): Array<Record<string, unknown>> {
+    const rows = this.database.db
+      .query<{ quartile: number; is_correct: number; iki_ms: number }, []>(
+        "SELECT quartile, is_correct, iki_ms FROM keystrokes WHERE iki_ms > 0 AND iki_ms < 2000 AND quartile >= 1 AND quartile <= 4"
+      )
+      .all();
+    const buckets = new Map<number, { ikis: number[]; mistakes: number }>();
+    for (const r of rows) {
+      const b = buckets.get(r.quartile) ?? { ikis: [], mistakes: 0 };
+      b.ikis.push(r.iki_ms);
+      if (r.is_correct === 0) b.mistakes++;
+      buckets.set(r.quartile, b);
+    }
+    return [...buckets.entries()]
+      .map(([quartile, d]) => ({
+        quartile,
+        press_count: d.ikis.length,
+        error_rate: Number((d.mistakes / d.ikis.length).toFixed(4)),
+        median_iki_ms: Math.round(quantile(d.ikis, 0.5)),
+        avg_iki_ms: Math.round(d.ikis.reduce((a, b) => a + b, 0) / d.ikis.length),
+      }))
+      .sort((a, b) => a.quartile - b.quartile);
+  }
+
+  private queryCategoryBreakdownFallback(): Array<Record<string, unknown>> {
+    const rows = this.database.db
+      .query<{ key_category: string; is_correct: number; iki_ms: number }, []>(
+        "SELECT key_category, is_correct, iki_ms FROM keystrokes WHERE iki_ms > 0 AND iki_ms < 2000"
+      )
+      .all();
+    const buckets = new Map<string, { ikis: number[]; mistakes: number }>();
+    for (const r of rows) {
+      const b = buckets.get(r.key_category) ?? { ikis: [], mistakes: 0 };
+      b.ikis.push(r.iki_ms);
+      if (r.is_correct === 0) b.mistakes++;
+      buckets.set(r.key_category, b);
+    }
+    return [...buckets.entries()]
+      .map(([key_category, d]) => ({
+        key_category,
+        press_count: d.ikis.length,
+        mistake_count: d.mistakes,
+        error_rate: Number((d.mistakes / d.ikis.length).toFixed(4)),
+        median_iki_ms: Math.round(quantile(d.ikis, 0.5)),
+        p90_iki_ms: Math.round(quantile(d.ikis, 0.9)),
+      }))
+      .sort((a, b) => b.median_iki_ms - a.median_iki_ms);
+  }
+
+  private queryLayoutBiomechanicsFallback(): Array<Record<string, unknown>> {
+    const layoutMap = this.getKeyLayoutMap();
+    const rows = this.database.db
+      .query<{ layout_key_id: string; is_correct: number; iki_ms: number }, []>(
+        "SELECT layout_key_id, is_correct, iki_ms FROM keystrokes WHERE iki_ms > 0 AND iki_ms < 2000"
+      )
+      .all();
+    const buckets = new Map<string, { hand: string; finger: string; ikis: number[]; mistakes: number }>();
+    for (const r of rows) {
+      const mapped = layoutMap.get(r.layout_key_id);
+      if (!mapped) continue;
+      const id = `${mapped.hand}\u0000${mapped.finger}`;
+      const b = buckets.get(id) ?? { hand: mapped.hand, finger: mapped.finger, ikis: [], mistakes: 0 };
+      b.ikis.push(r.iki_ms);
+      if (r.is_correct === 0) b.mistakes++;
+      buckets.set(id, b);
+    }
+    return [...buckets.values()]
+      .map((d) => ({
+        hand: d.hand,
+        finger: d.finger,
+        press_count: d.ikis.length,
+        error_rate: Number((d.mistakes / d.ikis.length).toFixed(4)),
+        median_iki_ms: Math.round(quantile(d.ikis, 0.5)),
+        p90_iki_ms: Math.round(quantile(d.ikis, 0.9)),
+      }))
+      .sort((a, b) => b.median_iki_ms - a.median_iki_ms);
+  }
+
+  private querySessionTrendFallback(): Array<Record<string, unknown>> {
+    return this.database.db
+      .query<Record<string, unknown>, []>(
+        `SELECT id, started_at, problem_set_id, layout_id,
+                COALESCE(input_mode, 'romaji') as input_mode,
+                kps, accuracy, duration_ms, key_count, mistake_count,
+                COALESCE(composition_count, 0) as composition_count,
+                COALESCE(backspace_count, 0) as backspace_count
+         FROM sessions
+         WHERE COALESCE(input_mode, 'romaji') != 'summary'
+         ORDER BY started_at DESC
+         LIMIT 30`
+      )
+      .all();
+  }
+
+  private queryMotionBreakdown(): Array<Record<string, unknown>> {
+    const layoutMap = this.getKeyLayoutMap();
+    const rows = this.database.db
+      .query<
+        {
+          expected_key: string;
+          prev_key: string | null;
+          is_correct: number;
+          iki_ms: number;
+          layout_key_id: string;
+          prev_layout_key_id: string;
+        },
+        []
+      >(
+        `SELECT expected_key, prev_key, is_correct, iki_ms, layout_key_id, prev_layout_key_id
+         FROM keystrokes
+         WHERE iki_ms > 0 AND iki_ms < 2000 AND prev_key IS NOT NULL AND prev_key != ''`
+      )
+      .all();
+    const buckets = new Map<string, { ikis: number[]; mistakes: number }>();
+    for (const r of rows) {
+      const curr = layoutMap.get(r.layout_key_id);
+      const prev = layoutMap.get(r.prev_layout_key_id);
       let motion = "UNMAPPED";
       if (curr && prev) {
         if (r.prev_key === r.expected_key) motion = "REPEAT";
@@ -429,17 +838,16 @@ export class MalloyAnalyticsService {
       .sort((a, b) => b.avg_iki_ms - a.avg_iki_ms);
   }
 
-  private queryRowBreakdown(layoutId: string): Array<Record<string, unknown>> {
-    const layout = this.database.getLayout(layoutId);
-    const layoutMap = new Map((layout?.keys ?? []).map((k) => [k.key.toLowerCase(), k]));
+  private queryRowBreakdown(): Array<Record<string, unknown>> {
+    const layoutMap = this.getKeyLayoutMap();
     const rows = this.database.db
-      .query<{ expected_key: string; is_correct: number; iki_ms: number }, []>(
-        "SELECT expected_key, is_correct, iki_ms FROM keystrokes"
+      .query<{ layout_key_id: string; is_correct: number; iki_ms: number }, []>(
+        "SELECT layout_key_id, is_correct, iki_ms FROM keystrokes WHERE iki_ms > 0 AND iki_ms < 2000"
       )
       .all();
     const buckets = new Map<string, { ikis: number[]; mistakes: number }>();
     for (const r of rows) {
-      const rowGroup = layoutMap.get(r.expected_key.toLowerCase())?.row ?? "unmapped";
+      const rowGroup = layoutMap.get(r.layout_key_id)?.row_name ?? "unmapped";
       const b = buckets.get(rowGroup) ?? { ikis: [], mistakes: 0 };
       b.ikis.push(r.iki_ms);
       if (r.is_correct === 0) b.mistakes++;
@@ -467,9 +875,9 @@ export class MalloyAnalyticsService {
                 ROUND(AVG(accuracy), 4) as avg_accuracy,
                 SUM(key_count) as total_keystrokes,
                 ROUND(AVG(COALESCE(composition_count, 0)), 1) as avg_compositions,
-                ROUND(AVG(COALESCE(backspace_count, 0)), 1) as avg_backspaces,
-                ROUND(AVG(COALESCE(thinking_ms, 0)), 0) as avg_thinking_ms
+                ROUND(AVG(COALESCE(backspace_count, 0)), 1) as avg_backspaces
          FROM sessions
+         WHERE COALESCE(input_mode, 'romaji') != 'summary'
          GROUP BY COALESCE(input_mode, 'romaji')
          ORDER BY session_count DESC`
       )
@@ -484,14 +892,7 @@ export class MalloyAnalyticsService {
       .all();
     const buckets = new Map<string, number[]>();
     for (const r of rows) {
-      let cls = "OTHER_MISS";
-      if (r.expected_key.toLowerCase() === r.actual_key.toLowerCase() && r.expected_key !== r.actual_key) {
-        cls = "SHIFT_DROP";
-      } else if (/^[0-9]$/.test(r.expected_key) && /^[0-9]$/.test(r.actual_key) && Math.abs(Number(r.expected_key) - Number(r.actual_key)) === 1) {
-        cls = "OFF_BY_ONE_NUM";
-      } else if ((r.expected_key === "." || r.expected_key === ",") && ["z", "/", "m"].includes(r.actual_key)) {
-        cls = "ROW_MEMORY_DRIFT";
-      }
+      const cls = this.classifyErrorClass(r.expected_key, r.actual_key, 0);
       const list = buckets.get(cls) ?? [];
       list.push(r.iki_ms);
       buckets.set(cls, list);
@@ -505,18 +906,22 @@ export class MalloyAnalyticsService {
       .sort((a, b) => b.mistake_count - a.mistake_count);
   }
 
-  private queryRowJumpBreakdown(layoutId: string): Array<Record<string, unknown>> {
-    const layout = this.database.getLayout(layoutId);
-    const layoutMap = new Map((layout?.keys ?? []).map((k) => [k.key.toLowerCase(), k]));
+  private queryRowJumpBreakdown(): Array<Record<string, unknown>> {
+    const layoutMap = this.getKeyLayoutMap();
     const rows = this.database.db
-      .query<{ expected_key: string; prev_key: string | null; is_correct: number; iki_ms: number }, []>(
-        "SELECT expected_key, prev_key, is_correct, iki_ms FROM keystrokes WHERE prev_key IS NOT NULL AND prev_key != '' AND iki_ms > 0 AND iki_ms < 5000"
+      .query<
+        { layout_key_id: string; prev_layout_key_id: string; is_correct: number; iki_ms: number },
+        []
+      >(
+        `SELECT layout_key_id, prev_layout_key_id, is_correct, iki_ms
+         FROM keystrokes
+         WHERE prev_key IS NOT NULL AND prev_key != '' AND iki_ms > 0 AND iki_ms < 2000`
       )
       .all();
     const buckets = new Map<string, { ikis: number[]; mistakes: number }>();
     for (const r of rows) {
-      const curr = layoutMap.get(r.expected_key.toLowerCase())?.row;
-      const prev = r.prev_key ? layoutMap.get(r.prev_key.toLowerCase())?.row : undefined;
+      const curr = layoutMap.get(r.layout_key_id)?.row_name;
+      const prev = layoutMap.get(r.prev_layout_key_id)?.row_name;
       const jump = !curr || !prev ? "UNMAPPED" : curr === prev ? "SAME_ROW" : `${prev}->${curr}`;
       const b = buckets.get(jump) ?? { ikis: [], mistakes: 0 };
       b.ikis.push(r.iki_ms);
@@ -558,6 +963,7 @@ export class MalloyAnalyticsService {
         clean_rate: Number((d.clean / d.ms.length).toFixed(4)),
         error_rate: Number((1 - d.clean / d.ms.length).toFixed(4)),
         median_ms: Math.round(quantile(d.ms, 0.5)),
+        p90_ms: Math.round(quantile(d.ms, 0.9)),
         avg_ms: Math.round(d.ms.reduce((a, b) => a + b, 0) / d.ms.length),
         avg_keys: Number((d.keys.reduce((a, b) => a + b, 0) / d.keys.length).toFixed(2)),
       }))
@@ -567,7 +973,7 @@ export class MalloyAnalyticsService {
   private queryShiftDropMistakes(): Array<Record<string, unknown>> {
     return this.database.db
       .query<Record<string, unknown>, []>(
-        `SELECT expected_key, actual_key, COUNT(*) as mistake_count, ROUND(AVG(iki_ms), 1) as avg_iki_ms
+        `SELECT expected_key, actual_key, COUNT(*) as mistake_count, ROUND(AVG(iki_ms)) as avg_iki_ms
          FROM keystrokes
          WHERE is_correct = 0 AND LOWER(expected_key) = LOWER(actual_key) AND expected_key != actual_key
          GROUP BY expected_key, actual_key
@@ -579,7 +985,7 @@ export class MalloyAnalyticsService {
   private queryShiftBreakdown(): Array<Record<string, unknown>> {
     const rows = this.database.db
       .query<{ shift_key: number; is_correct: number; iki_ms: number }, []>(
-        "SELECT COALESCE(shift_key, 0) as shift_key, is_correct, iki_ms FROM keystrokes"
+        "SELECT COALESCE(shift_key, 0) as shift_key, is_correct, iki_ms FROM keystrokes WHERE iki_ms > 0 AND iki_ms < 2000"
       )
       .all();
     const buckets = new Map<number, { ikis: number[]; mistakes: number }>();
