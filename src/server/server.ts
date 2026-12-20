@@ -1,5 +1,5 @@
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import type {
   AppConfig,
   CalibrationConfig,
@@ -92,6 +92,7 @@ export class TypingServer {
   private readonly database: TypingDatabase;
   private readonly analytics: MalloyAnalyticsService;
   private staticClientJsCache: string | null = null;
+  private staticWorkerJsCache: string | null = null;
   private httpServer: ReturnType<typeof Bun.serve> | null = null;
   private isShuttingDown = false;
 
@@ -203,6 +204,41 @@ export class TypingServer {
       return this.staticClientJsCache;
     }
     return this.buildClient();
+  }
+
+  private async buildMlWorker(): Promise<string> {
+    const result = await Bun.build({
+      entrypoints: [join(this.paths.clientDir, "ml", "inference-worker.ts")],
+      target: "browser",
+      format: "esm",
+      minify: false,
+    });
+    if (!result.success) {
+      const msgs = result.logs.map((l) => l.message).join("\n");
+      throw new Error(`ML worker build failed:\n${msgs}`);
+    }
+    return await result.outputs[0].text();
+  }
+
+  private async getMlWorkerJs(): Promise<string> {
+    if (this.paths.clientMode === "static") {
+      if (this.staticWorkerJsCache === null) {
+        this.staticWorkerJsCache = readFileSync(
+          join(this.paths.clientDir, "ml-worker.js"),
+          "utf-8"
+        );
+      }
+      return this.staticWorkerJsCache;
+    }
+    return this.buildMlWorker();
+  }
+
+  private getMlArtifactPaths(): { modelPath: string; manifestPath: string } {
+    const mlDir = join(this.paths.dataDir, "ml");
+    return {
+      modelPath: join(mlDir, "model.onnx"),
+      manifestPath: join(mlDir, "model-manifest.json"),
+    };
   }
 
   private json(data: unknown, status = 200): Response {
@@ -476,6 +512,100 @@ export class TypingServer {
               }
               this.database.saveLayout(payload);
               return this.json({ saved: true, count: payload.keys.length });
+            }
+
+            if (path === "/api/ml/status" && req.method === "GET") {
+              const { modelPath, manifestPath } = this.getMlArtifactPaths();
+              const available = existsSync(modelPath) && existsSync(manifestPath);
+              let manifestSummary: Record<string, unknown> | undefined;
+              if (available) {
+                try {
+                  const parsed = JSON.parse(readFileSync(manifestPath, "utf-8")) as Record<string, unknown>;
+                  manifestSummary = {
+                    schema_version: parsed.schema_version,
+                    model_version: parsed.model_version,
+                    model_arch: parsed.model_arch,
+                    selected_model: parsed.selected_model,
+                    model_size_bytes: parsed.model_size_bytes,
+                    created_at: parsed.created_at,
+                  };
+                } catch {
+                  // Ignore malformed manifest summary fields.
+                }
+              }
+              return this.json({
+                available,
+                modelUrl: "/ml/model/model.onnx",
+                manifestUrl: "/ml/model/model-manifest.json",
+                wasmPaths: "/ml/wasm/",
+                ...(manifestSummary ? { manifestSummary } : {}),
+              });
+            }
+
+            if (path === "/ml-worker.js" && req.method === "GET") {
+              const js = await this.getMlWorkerJs();
+              return new Response(js, {
+                headers: {
+                  "Content-Type": "application/javascript; charset=utf-8",
+                  "Cache-Control": "no-store",
+                },
+              });
+            }
+
+            if (path.startsWith("/ml/wasm/") && req.method === "GET") {
+              const rawName = path.slice("/ml/wasm/".length);
+              let decodedName = rawName;
+              try {
+                decodedName = decodeURIComponent(rawName);
+              } catch {
+                return this.json({ error: "Invalid WASM asset path" }, 400);
+              }
+              if (
+                !decodedName ||
+                decodedName !== basename(decodedName) ||
+                !/^[a-zA-Z0-9._-]+\.(wasm|mjs|js)$/.test(decodedName)
+              ) {
+                return this.json({ error: "Invalid WASM asset path" }, 400);
+              }
+              const wasmDir =
+                this.paths.clientMode === "static"
+                  ? join(this.paths.clientDir, "ml-wasm")
+                  : join(this.paths.resourcesDir, "node_modules", "onnxruntime-web", "dist");
+              const filePath = join(wasmDir, decodedName);
+              if (!existsSync(filePath)) {
+                return this.json({ error: "WASM asset not found" }, 404);
+              }
+              const contentType = decodedName.endsWith(".wasm")
+                ? "application/wasm"
+                : "application/javascript; charset=utf-8";
+              return new Response(Bun.file(filePath), {
+                headers: {
+                  "Content-Type": contentType,
+                  "Cache-Control": "no-store",
+                },
+              });
+            }
+
+            if (path.startsWith("/ml/model/") && req.method === "GET") {
+              const rawName = path.slice("/ml/model/".length);
+              if (rawName !== "model.onnx" && rawName !== "model-manifest.json") {
+                return this.json({ error: "ML artifact not found" }, 404);
+              }
+              const { modelPath, manifestPath } = this.getMlArtifactPaths();
+              const targetPath = rawName === "model.onnx" ? modelPath : manifestPath;
+              if (!existsSync(targetPath)) {
+                return this.json({ available: false, error: "ML model artifact not found" }, 404);
+              }
+              const contentType =
+                rawName === "model.onnx"
+                  ? "application/octet-stream"
+                  : "application/json; charset=utf-8";
+              return new Response(Bun.file(targetPath), {
+                headers: {
+                  "Content-Type": contentType,
+                  "Cache-Control": "no-store",
+                },
+              });
             }
 
             if (path === "/app.js") {
