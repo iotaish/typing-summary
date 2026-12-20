@@ -1160,6 +1160,192 @@ p[data-role="section-note"] {
   color: var(--ink-soft);
 }
 
+/* Local Analysis Agent Chat */
+article[data-role="agent-chat-card"] > header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.65rem;
+}
+
+nav[data-role="agent-header-actions"] {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+output[data-role="agent-health-badge"] {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  padding: 0.22rem 0.6rem;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  color: var(--ink-soft);
+}
+
+output[data-role="agent-health-badge"][data-health="ok"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+output[data-role="agent-health-badge"][data-health="offline"] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+details[data-role="agent-settings"] {
+  margin-bottom: 0.75rem;
+}
+
+form[data-role="agent-settings-form"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin-top: 0.55rem;
+  align-items: flex-end;
+}
+
+form[data-role="agent-settings-form"] label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.76rem;
+  color: var(--ink-soft);
+}
+
+form[data-role="agent-settings-form"] input[type="url"] {
+  min-width: 15rem;
+}
+
+nav[data-role="agent-presets"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-bottom: 0.75rem;
+}
+
+button[data-role="agent-preset-chip"] {
+  font-size: 0.78rem;
+  padding: 0.28rem 0.72rem;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--ink);
+}
+
+section[data-role="agent-messages"] {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  margin-bottom: 0.75rem;
+  max-height: 460px;
+  overflow-y: auto;
+}
+
+section[data-role="agent-messages"]:empty {
+  display: none;
+}
+
+article[data-role="agent-turn"] {
+  padding: 0.85rem 1rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  margin: 0;
+  box-shadow: none;
+}
+
+article[data-role="agent-turn"][data-state="error"] {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+article[data-role="agent-turn"] > header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin-bottom: 0.4rem;
+}
+
+article[data-role="agent-turn"] > header output {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--ink-soft);
+}
+
+article[data-role="agent-turn"] > p {
+  margin: 0 0 0.55rem;
+  white-space: pre-wrap;
+  font-size: 0.88rem;
+  line-height: 1.6;
+}
+
+details[data-role="agent-evidence"] {
+  margin-bottom: 0.5rem;
+}
+
+details[data-role="agent-evidence"][data-visible="false"],
+button[data-action="agent-launch-drill"][data-visible="false"] {
+  display: none;
+}
+
+details[data-role="agent-evidence"] pre {
+  margin: 0.45rem 0;
+  padding: 0.6rem 0.75rem;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  overflow-x: auto;
+}
+
+section[data-role="agent-table-wrap"] {
+  overflow-x: auto;
+  max-height: 240px;
+}
+
+nav[data-role="agent-turn-actions"] {
+  display: flex;
+  gap: 0.5rem;
+}
+
+button[data-action="agent-launch-drill"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.8rem;
+}
+
+form[data-role="agent-form"] {
+  display: flex;
+  gap: 0.55rem;
+  align-items: center;
+}
+
+label[data-role="agent-input-label"] {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+label[data-role="agent-input-label"] span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+label[data-role="agent-input-label"] input {
+  width: 100%;
+}
+
 /* Custom Keyboard Heatmap */
 article[data-role="heatmap-card"] > header {
   display: flex;

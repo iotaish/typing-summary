@@ -39,3 +39,19 @@ agent:
   requestTimeoutMs: 60000
   defaultRowLimit: 50
   maxContextRows: 30
+  presetQuestions:
+    - id: slow-motions
+      label: "遅い運指"
+      question: "直近で一番遅い運指（2-gram遷移）は？"
+    - id: shift-drop
+      label: "Shift 落ち"
+      question: "Shift 落ちが多いキーは？"
+    - id: fatigue-trend
+      label: "疲労推移"
+      question: "前半と後半でどう疲れている？"
+    - id: weak-keys
+      label: "苦手キー"
+      question: "ミス率が高い・遅い苦手キー TOP を教えて"
+    - id: dwell-flight
+      label: "押下/離鍵"
+      question: "モーション別の dwell と flight・ロールオーバー率は？"

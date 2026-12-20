@@ -246,6 +246,47 @@
         <p data-role="ml-model-note"></p>
       </article>
 
+      <article data-role="agent-chat-card" aria-label="ローカル分析エージェント">
+        <header>
+          <h2>ローカル分析エージェント（Malloy × Local LLM）</h2>
+          <nav data-role="agent-header-actions" aria-label="エージェント状態">
+            <output data-role="agent-health-badge" data-health="checking">未確認</output>
+            <button type="button" data-action="agent-check-health">接続確認</button>
+          </nav>
+        </header>
+        <details data-role="agent-settings">
+          <summary>接続先・モデル設定（Ollama 標準 / LM Studio 予備）</summary>
+          <form data-role="agent-settings-form">
+            <label>
+              <span>プロバイダ</span>
+              <select data-input="agent-provider">
+                <option value="ollama">Ollama (ローカル)</option>
+                <option value="lmstudio">LM Studio (予備)</option>
+                <option value="custom">カスタム OpenAI 互換</option>
+              </select>
+            </label>
+            <label>
+              <span>エンドポイント URL</span>
+              <input type="url" data-input="agent-base-url" placeholder="http://127.0.0.1:11434/v1">
+            </label>
+            <label>
+              <span>モデル名（空欄で自動選択）</span>
+              <input type="text" data-input="agent-model" list="agent-models-datalist" placeholder="自動選択">
+              <datalist id="agent-models-datalist" data-role="agent-model-list"></datalist>
+            </label>
+          </form>
+        </details>
+        <nav data-role="agent-presets" aria-label="プリセット質問"></nav>
+        <section data-role="agent-messages" aria-live="polite"></section>
+        <form data-role="agent-form">
+          <label data-role="agent-input-label">
+            <span>質問</span>
+            <input type="text" data-input="agent-question" placeholder="例: 左手でミスが多いキーは？" autocomplete="off">
+          </label>
+          <button type="submit" data-action="agent-submit">質問する</button>
+        </form>
+      </article>
+
       <!-- カスタム配列ヒートマップ -->
       <article data-role="heatmap-card">
         <header>
@@ -568,6 +609,33 @@
     <tr>
       <td data-cell="message" colspan="6"></td>
     </tr>
+  </template>
+
+  <template class="agent-chip-tpl">
+    <button type="button" data-role="agent-preset-chip"></button>
+  </template>
+
+  <template class="agent-message-tpl">
+    <article data-role="agent-turn" data-state="loading">
+      <header>
+        <strong data-cell="question"></strong>
+        <output data-cell="status"></output>
+      </header>
+      <p data-cell="answer"></p>
+      <details data-role="agent-evidence" data-visible="false">
+        <summary>根拠データ・実行 Malloy クエリ</summary>
+        <pre data-cell="malloy-query"></pre>
+        <section data-role="agent-table-wrap">
+          <table>
+            <thead data-cell="evidence-thead"></thead>
+            <tbody data-cell="evidence-tbody"></tbody>
+          </table>
+        </section>
+      </details>
+      <nav data-role="agent-turn-actions">
+        <button type="button" data-action="agent-launch-drill" data-visible="false">弱点ドリルを起動</button>
+      </nav>
+    </article>
   </template>
 
   <script type="module" src="/app.js"></script>

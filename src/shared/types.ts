@@ -40,6 +40,18 @@ export interface AgentProviderConfig {
   defaultModel: string;
 }
 
+export interface AgentPresetQuestion {
+  id: string;
+  label: string;
+  question: string;
+}
+
+export interface CustomDrillRequest {
+  keys?: string[];
+  bigrams?: string[];
+  label?: string;
+}
+
 export interface AgentConfig {
   defaultProvider: LlmProviderId;
   providers: Record<string, AgentProviderConfig>;
@@ -48,6 +60,7 @@ export interface AgentConfig {
   requestTimeoutMs: number;
   defaultRowLimit: number;
   maxContextRows: number;
+  presetQuestions?: AgentPresetQuestion[];
 }
 
 export interface LlmRuntimeOverride {

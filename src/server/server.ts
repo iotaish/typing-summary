@@ -4,6 +4,7 @@ import type {
   AgentQueryRequest,
   AppConfig,
   CalibrationConfig,
+  CustomDrillRequest,
   FingerName,
   HandSide,
   KeyboardLayout,
@@ -582,6 +583,66 @@ export class TypingServer {
             if (path === "/api/drill/weakness" && req.method === "GET") {
               const profile = await this.analytics.getWeaknessProfile();
               return this.json(this.buildWeaknessDrill(profile));
+            }
+
+            if (path === "/api/drill/custom" && req.method === "POST") {
+              const body = (await req.json()) as Partial<CustomDrillRequest>;
+              const reqKeys = Array.isArray(body.keys)
+                ? body.keys.filter((k): k is string => typeof k === "string" && k.trim().length > 0).slice(0, 8)
+                : [];
+              const reqBigrams = Array.isArray(body.bigrams)
+                ? body.bigrams.filter((b): b is string => typeof b === "string" && b.trim().length >= 2).slice(0, 8)
+                : [];
+
+              const baseProfile = await this.analytics.getWeaknessProfile();
+              if (reqKeys.length === 0 && reqBigrams.length === 0) {
+                return this.json(this.buildWeaknessDrill(baseProfile));
+              }
+
+              const targetByKey = new Map(
+                baseProfile.targets.filter((t) => t.kind === "key").map((t) => [t.target, t])
+              );
+              const targetByBigram = new Map(
+                baseProfile.targets.filter((t) => t.kind === "bigram").map((t) => [t.target, t])
+              );
+              const targets: WeaknessTargetBaseline[] = [];
+
+              for (const k of reqKeys) {
+                const existing = targetByKey.get(k);
+                targets.push(
+                  existing ?? {
+                    kind: "key",
+                    target: k,
+                    label: k === " " ? "Space" : k,
+                    baselineMedianMs: 250,
+                    baselineErrorRate: 0.1,
+                    sampleCount: 0,
+                    reason: body.label ?? "分析エージェント提案",
+                  }
+                );
+              }
+              for (const bg of reqBigrams) {
+                const existing = targetByBigram.get(bg);
+                targets.push(
+                  existing ?? {
+                    kind: "bigram",
+                    target: bg,
+                    label: `${bg[0]}→${bg[1]}`,
+                    baselineMedianMs: 280,
+                    baselineErrorRate: 0.1,
+                    sampleCount: 0,
+                    reason: body.label ?? "分析エージェント提案",
+                  }
+                );
+              }
+
+              return this.json(
+                this.buildWeaknessDrill({
+                  targets,
+                  errorClasses: baseProfile.errorClasses,
+                  weakKeys: reqKeys.length > 0 ? reqKeys : baseProfile.weakKeys,
+                })
+              );
             }
 
             if (path === "/api/layout" && req.method === "GET") {
