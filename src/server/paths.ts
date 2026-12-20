@@ -10,6 +10,8 @@ export interface RuntimePaths {
   malloyPath: string;
   dataDir: string;
   dbPath: string;
+  mlDataDir?: string;
+  bundledMlDir?: string;
   bundledExtensionsDir?: string;
   duckdbExtensionsDir?: string;
   autoOpenBrowser: boolean;
@@ -42,6 +44,8 @@ export function resolveRuntimePaths(devRootDir: string): RuntimePaths {
       malloyPath: join(bundleResourcesDir, "analytics", "typing.malloy"),
       dataDir,
       dbPath: join(dataDir, "typing.db"),
+      mlDataDir: join(dataDir, "ml"),
+      bundledMlDir: join(bundleResourcesDir, "ml-model"),
       bundledExtensionsDir: join(bundleResourcesDir, "duckdb-extensions"),
       duckdbExtensionsDir: join(dataDir, "duckdb-extensions"),
       autoOpenBrowser: Bun.env.TYPING_SUMMARY_NO_OPEN !== "1",
@@ -59,6 +63,7 @@ export function resolveRuntimePaths(devRootDir: string): RuntimePaths {
     malloyPath: join(devRootDir, "src", "analytics", "typing.malloy"),
     dataDir: join(devRootDir, "data"),
     dbPath: join(devRootDir, "data", "typing.db"),
+    mlDataDir: join(devRootDir, "data", "ml"),
     autoOpenBrowser: false,
   };
 }
