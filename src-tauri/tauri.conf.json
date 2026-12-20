@@ -29,6 +29,7 @@
       "bundle-resources/config": "config",
       "bundle-resources/analytics": "analytics",
       "bundle-resources/duckdb-extensions": "duckdb-extensions",
+      "bundle-resources/ml-model": "ml-model",
       "bundle-resources/Frameworks": "Frameworks"
     }
   }
