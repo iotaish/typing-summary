@@ -1,0 +1,171 @@
+# Feature Contract SSOT for Typing Summary ML pipeline (Python training & TypeScript inference)
+# Any change to tensor layout, feature order, or normalization formulas MUST bump schema_version.
+schema_version: "1.0.0"
+contract_name: typing-biomechanics-v1
+
+scope:
+  input_modes:
+    - romaji
+  min_session_keystrokes: 30
+  window_size: 24
+  horizon_k: 3
+
+clamping_and_validity:
+  iki_ms:
+    storage_min: 0
+    storage_max: 10000
+    valid_min_exclusive: 0
+    valid_max_exclusive: 2000
+  dwell_ms:
+    storage_min: 0
+    storage_max: 5000
+    valid_min_inclusive: 0
+    valid_max_inclusive: 2000
+  flight_ms:
+    storage_min: -2000
+    storage_max: 10000
+    valid_min_inclusive: -1000
+    valid_max_inclusive: 2000
+
+baseline_normalization:
+  eps_ms: 1.0
+  flight_log_scale_ms: 50.0
+  min_key_samples: 10
+  fallback_hierarchy:
+    - expected_key
+    - motion_type
+    - global
+    - cold_start
+  mad_scale_factor: 1.4826
+  min_scale_log: 0.15
+  clip_z:
+    - -5.0
+    - 5.0
+  cold_start_defaults:
+    iki_ms: 200.0
+    dwell_ms: 85.0
+    flight_ms: 115.0
+  formulas:
+    iki_log_rel: "clip((ln(iki_ms + eps_ms) - baseline_log_iki_median) / max(baseline_log_iki_mad * mad_scale_factor, min_scale_log), clip_z[0], clip_z[1])"
+    dwell_log_rel: "clip((ln(dwell_ms + eps_ms) - baseline_log_dwell_median) / max(baseline_log_dwell_mad * mad_scale_factor, min_scale_log), clip_z[0], clip_z[1])"
+    flight_signed_log: "sign(flight_ms) * ln(1 + abs(flight_ms) / flight_log_scale_ms)"
+    flight_rel: "clip((flight_signed_log - baseline_flight_slog_median) / max(baseline_flight_slog_mad * mad_scale_factor, min_scale_log), clip_z[0], clip_z[1])"
+
+categorical_mappings:
+  row_indices:
+    num: 0
+    top: 1
+    home: 2
+    bottom: 3
+    thumb: 4
+    layer: 2
+  row_jump_divisor: 3.0
+  motion_types:
+    - SFB
+    - ALT
+    - ROLL
+    - REPEAT
+    - UNMAPPED
+  hands:
+    - left
+    - right
+  fingers:
+    - pinky
+    - ring
+    - middle
+    - index
+    - thumb
+
+tensors:
+  seq_features:
+    dtype: float32
+    layout: NCW
+    shape:
+      - batch
+      - 23
+      - 24
+    padding: left_zero_with_flag
+    channels:
+      - iki_log_rel
+      - iki_valid
+      - dwell_log_rel
+      - dwell_missing
+      - flight_rel
+      - flight_missing
+      - is_rollover
+      - is_mistake
+      - shift_key
+      - motion_sfb
+      - motion_alt
+      - motion_roll
+      - motion_repeat
+      - motion_unmapped
+      - row_jump_abs
+      - hand_left
+      - hand_right
+      - finger_pinky
+      - finger_ring
+      - finger_middle
+      - finger_index
+      - finger_thumb
+      - is_padding
+
+  next_key_features:
+    dtype: float32
+    shape:
+      - batch
+      - 21
+    features:
+      - next_motion_sfb
+      - next_motion_alt
+      - next_motion_roll
+      - next_motion_repeat
+      - next_motion_unmapped
+      - next_row_jump_abs
+      - next_needs_shift
+      - next_hand_left
+      - next_hand_right
+      - next_finger_pinky
+      - next_finger_ring
+      - next_finger_middle
+      - next_finger_index
+      - next_finger_thumb
+      - next_key_baseline_log_iki
+      - next_key_baseline_error_rate
+      - session_progress
+      - session_elapsed_min
+      - recent_error_rate_w
+      - tempo_drift_vs_opening
+      - dwell_drift_vs_opening
+
+  outputs:
+    slip_logit:
+      dtype: float32
+      shape:
+        - batch
+        - 1
+      calibration: "sigmoid(slip_logit / temperature)"
+    next_log_iki_pred:
+      dtype: float32
+      shape:
+        - batch
+        - 1
+
+  fatigue_score:
+    range:
+      - 0.0
+      - 1.0
+    ema_alpha: 0.2
+    weights:
+      slip_prob: 0.45
+      iki_residual: 0.25
+      tempo_drift: 0.20
+      dwell_drift: 0.10
+    formula: "ema(clip(w_slip * slip_prob + w_res * sigmoid((actual_log_iki - next_log_iki_pred) / 0.5) + w_tempo * sigmoid(tempo_drift_vs_opening) + w_dwell * sigmoid(dwell_drift_vs_opening), 0, 1), ema_alpha)"
+
+edge_cases:
+  first_keystroke: "iki_ms is 0 (iki_valid = 0, iki_log_rel = 0), flight_ms is null (flight_missing = 1, flight_rel = 0), motion_type is UNMAPPED, row_jump_abs = 0."
+  unmapped_key: "hand_* = 0, finger_* = 0, motion_unmapped = 1, row_jump_abs = 0."
+  legacy_null_dwell_or_flight: "When dwell_ms or flight_ms is NULL or out of valid bounds, set *_missing = 1 and *_rel = 0 (never impute mean directly into the channel without setting the missing mask)."
+  sentence_pause: "When iki_ms >= 2000 (valid_max_exclusive), set iki_valid = 0 and iki_log_rel = 0 so inter-sentence pauses do not distort tempo features."
+  session_tail_horizon: "For training target slip_in_next_k (k = horizon_k), mask or exclude the last (k - 1) keystrokes only when insufficient future strokes exist unless a mistake already occurred in the remaining strokes."
