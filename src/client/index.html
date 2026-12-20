@@ -119,6 +119,7 @@
           <input type="range" data-role="sound-volume" min="0" max="100" value="85">
         </label>
         <button type="button" data-action="start-drill" data-mode-scope="problem">弱点</button>
+        <button type="button" data-action="toggle-ml" data-mode-scope="romaji" data-enabled="true" data-ml-status="loading">予兆</button>
         <button type="button" data-action="restart-session">リセット</button>
       </form>
 
@@ -158,6 +159,12 @@
         </footer>
 
         <section data-role="live-deck" aria-label="ライブキーボード">
+          <aside data-role="ml-ambient" data-visible="false" data-risk-level="low" data-fatigue-level="low" aria-label="リアルタイム予兆インジケータ">
+            <span data-role="ml-meter" data-kind="risk" aria-hidden="true"><i data-role="ml-risk-fill"></i></span>
+            <output data-role="ml-risk-label">予兆 --</output>
+            <span data-role="ml-meter" data-kind="fatigue" aria-hidden="true"><i data-role="ml-fatigue-fill"></i></span>
+            <output data-role="ml-fatigue-label">疲労 --</output>
+          </aside>
           <figure data-role="live-rhythm" aria-hidden="true"></figure>
           <section data-role="live-keyboard" aria-hidden="true"></section>
         </section>
@@ -181,6 +188,7 @@
           <dd data-result="mistakes">-</dd>
         </dl>
         <figure data-role="result-sparkline" aria-label="打鍵リズム"></figure>
+        <figure data-role="result-risk-timeline" data-visible="false" aria-label="予測リスク推移とミス発生タイムライン"></figure>
         <section data-role="result-insights">
           <ul data-role="result-drag-top3" aria-label="今回の足かせ"></ul>
           <ul data-role="result-delta-list" aria-label="弱点 Before / After"></ul>
@@ -215,6 +223,28 @@
         <dt>配列マップ済</dt>
         <dd data-kpi="mappedKeys">0キー</dd>
       </dl>
+
+      <article data-role="ml-model-card" data-available="false">
+        <header>
+          <h2>予兆推論モデル（PyTorch → ONNX WASM）</h2>
+          <output data-role="ml-model-badge">確認中...</output>
+        </header>
+        <dl data-role="ml-model-metrics">
+          <dt>アーキテクチャ</dt>
+          <dd data-ml-metric="arch">-</dd>
+          <dt>バージョン</dt>
+          <dd data-ml-metric="version">-</dd>
+          <dt>学習データ</dt>
+          <dd data-ml-metric="samples">-</dd>
+          <dt>モデルサイズ</dt>
+          <dd data-ml-metric="size">-</dd>
+          <dt>PR-AUC</dt>
+          <dd data-ml-metric="prAuc">-</dd>
+          <dt>推論遅延 p50 / p99</dt>
+          <dd data-ml-metric="latency">-</dd>
+        </dl>
+        <p data-role="ml-model-note"></p>
+      </article>
 
       <!-- カスタム配列ヒートマップ -->
       <article data-role="heatmap-card">

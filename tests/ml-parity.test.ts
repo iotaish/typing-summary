@@ -382,6 +382,7 @@ describe("ML local static endpoints (TypingServer)", () => {
       ...devPaths,
       dataDir: tempDir,
       dbPath: join(tempDir, "typing.db"),
+      mlDataDir: join(tempDir, "ml"),
       autoOpenBrowser: false,
     });
     await server.start(0, false);

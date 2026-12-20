@@ -128,6 +128,10 @@ export class TypingServer {
       syncMissingFiles(paths.bundledExtensionsDir, paths.duckdbExtensionsDir);
     }
 
+    if (paths.bundledMlDir) {
+      syncMissingFiles(paths.bundledMlDir, paths.mlDataDir ?? join(paths.dataDir, "ml"));
+    }
+
     this.analytics = new MalloyAnalyticsService(
       this.database,
       {
@@ -246,7 +250,7 @@ export class TypingServer {
   }
 
   private getMlArtifactPaths(): { modelPath: string; manifestPath: string } {
-    const mlDir = join(this.paths.dataDir, "ml");
+    const mlDir = this.paths.mlDataDir ?? join(this.paths.dataDir, "ml");
     return {
       modelPath: join(mlDir, "model.onnx"),
       manifestPath: join(mlDir, "model-manifest.json"),
@@ -601,6 +605,22 @@ export class TypingServer {
               if (available) {
                 try {
                   const parsed = JSON.parse(readFileSync(manifestPath, "utf-8")) as Record<string, unknown>;
+                  const benchmark = parsed.benchmark as
+                    | {
+                        split?: { train_samples?: number };
+                        sample_counts?: { train?: number };
+                        models?: Record<string, { pr_auc?: number | null; roc_auc?: number | null; ece?: number | null }>;
+                      }
+                    | undefined;
+                  const baseline = parsed.baseline as
+                    | { global_stats?: { sample_count?: number } }
+                    | undefined;
+                  const selectedName =
+                    typeof parsed.selected_model === "string" ? parsed.selected_model : undefined;
+                  const selectedMetrics = selectedName ? benchmark?.models?.[selectedName] : undefined;
+                  const trainSamples =
+                    benchmark?.split?.train_samples ?? benchmark?.sample_counts?.train;
+
                   manifestSummary = {
                     schema_version: parsed.schema_version,
                     model_version: parsed.model_version,
@@ -608,6 +628,13 @@ export class TypingServer {
                     selected_model: parsed.selected_model,
                     model_size_bytes: parsed.model_size_bytes,
                     created_at: parsed.created_at,
+                    ...(trainSamples !== undefined ? { train_samples: trainSamples } : {}),
+                    ...(baseline?.global_stats?.sample_count !== undefined
+                      ? { global_samples: baseline.global_stats.sample_count }
+                      : {}),
+                    ...(selectedMetrics?.pr_auc !== undefined ? { pr_auc: selectedMetrics.pr_auc } : {}),
+                    ...(selectedMetrics?.roc_auc !== undefined ? { roc_auc: selectedMetrics.roc_auc } : {}),
+                    ...(selectedMetrics?.ece !== undefined ? { ece: selectedMetrics.ece } : {}),
                   };
                 } catch {
                   // Ignore malformed manifest summary fields.
