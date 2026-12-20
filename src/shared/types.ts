@@ -318,3 +318,44 @@ export interface MalloyQueryResult {
   rows: Array<Record<string, unknown>>;
   note?: string;
 }
+
+export interface MalloyFieldSchema {
+  name: string;
+  kind: "dimension" | "measure";
+  type: string;
+  description?: string;
+}
+
+export interface MalloyJoinSchema {
+  name: string;
+  description?: string;
+}
+
+export interface MalloyViewFieldSchema {
+  name: string;
+  type: string;
+}
+
+export interface MalloyViewSchema {
+  name: string;
+  snippet: string;
+  description?: string;
+  outputFields: MalloyViewFieldSchema[];
+  limit?: number;
+}
+
+export interface MalloySourceSchema {
+  name: string;
+  description?: string;
+  joins: MalloyJoinSchema[];
+  dimensions: MalloyFieldSchema[];
+  measures: MalloyFieldSchema[];
+  views: MalloyViewSchema[];
+}
+
+export interface MalloySchemaSummary {
+  engine: "malloy-duckdb" | "sqlite";
+  modelPath: string;
+  note?: string;
+  sources: MalloySourceSchema[];
+}

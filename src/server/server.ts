@@ -82,7 +82,7 @@ const COL_TO_HAND_FINGER: Array<{ hand: HandSide; finger: FingerName }> = [
   { hand: "right", finger: "pinky" },
 ];
 
-class TypingServer {
+export class TypingServer {
   private readonly paths: RuntimePaths;
   private readonly appConfig: AppConfig;
   private readonly romajiTable: RomajiTable;
@@ -296,16 +296,25 @@ class TypingServer {
     };
   }
 
-  public async shutdown(exitCode = 0): Promise<void> {
+  public getPort(): number | null {
+    return this.httpServer?.port ?? null;
+  }
+
+  public async close(): Promise<void> {
     if (this.isShuttingDown) return;
     this.isShuttingDown = true;
     try {
       this.httpServer?.stop(true);
     } catch {
-      // Ignore HTTP stop error during shutdown.
+      // Ignore HTTP stop error during close.
     }
     await this.analytics.close();
     this.database.close();
+  }
+
+  public async shutdown(exitCode = 0): Promise<void> {
+    if (this.isShuttingDown) return;
+    await this.close();
     appendLog(this.paths.logPath, "info", "Typing Summary shut down cleanly");
     process.exit(exitCode);
   }
@@ -421,6 +430,10 @@ class TypingServer {
                 modelText: this.analytics.getMalloyModelText(),
                 queries: this.analytics.getAvailableQueries(),
               });
+            }
+
+            if (path === "/api/analytics/malloy/schema" && req.method === "GET") {
+              return this.json(await this.analytics.getModelSchema());
             }
 
             if (path === "/api/analytics/malloy/run" && req.method === "POST") {
@@ -549,4 +562,6 @@ async function main(): Promise<void> {
   }
 }
 
-await main();
+if (import.meta.main) {
+  await main();
+}

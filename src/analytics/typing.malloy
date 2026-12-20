@@ -1,15 +1,35 @@
 // Typing Summary — Malloy semantic model
 // Backend: DuckDB with SQLite extension attached as `typing` (data/typing.db)
 
+# description="Typing practice session summaries (one row per completed session)."
 source: sessions is duckdb.table('typing.sessions') extend {
   primary_key: id
+
+  dimension:
+    # description="UTC session start date formatted as YYYY-MM-DD."
+    started_date is substr(started_at, 1, 10)
+    # description="UTC session start hour (00-23) extracted from ISO timestamp."
+    started_hour is substr(started_at, 12, 2)
+    # description="UTC time-of-day bucket derived from started_hour (morning: 05-11, afternoon: 12-17, evening: 18-21, night: 22-04)."
+    time_of_day is
+      pick 'morning' when started_hour >= '05' and started_hour < '12'
+      pick 'afternoon' when started_hour >= '12' and started_hour < '18'
+      pick 'evening' when started_hour >= '18' and started_hour < '22'
+      else 'night'
+
   measure:
+    # description="Number of sessions."
     session_count is count()
+    # description="Average keys per second (KPS) across sessions."
     avg_kps is avg(kps)
+    # description="Average accuracy ratio (0.0 to 1.0) across sessions."
     avg_accuracy is avg(accuracy)
+    # description="Total recorded keystrokes across sessions."
     total_keystrokes is sum(key_count)
+    # description="Total recorded mistakes across sessions."
     total_mistakes is sum(mistake_count)
 
+  # description="Latest 30 non-summary practice sessions ordered newest first."
   view: trend is {
     where: input_mode != 'summary'
     group_by:
@@ -29,6 +49,29 @@ source: sessions is duckdb.table('typing.sessions') extend {
     limit: 30
   }
 
+  # description="Latest 10 non-summary practice sessions with date and time-of-day context."
+  view: recent_sessions is {
+    where: input_mode != 'summary'
+    group_by:
+      id
+      started_at
+      started_date
+      started_hour
+      time_of_day
+      problem_set_id
+      problem_title
+      layout_id
+      input_mode
+      kps
+      accuracy
+      duration_ms
+      key_count
+      mistake_count
+    order_by: started_at desc
+    limit: 10
+  }
+
+  # description="Session performance aggregated by input mode (romaji vs ime)."
   view: mode_breakdown is {
     where: input_mode != 'summary'
     group_by: input_mode
@@ -41,23 +84,64 @@ source: sessions is duckdb.table('typing.sessions') extend {
       avg_backspaces is avg(backspace_count)
     order_by: session_count desc
   }
+
+  # description="Performance comparison across problem sets and input modes."
+  view: problem_set_comparison is {
+    where: input_mode != 'summary'
+    group_by: problem_set_id, problem_title, input_mode
+    aggregate:
+      session_count
+      avg_kps
+      avg_accuracy
+      total_keystrokes
+      total_mistakes
+    order_by: session_count desc, avg_kps desc
+    limit: 30
+  }
+
+  # description="Performance aggregated by UTC session start hour (00-23)."
+  view: hourly_performance is {
+    where: input_mode != 'summary'
+    group_by: started_hour
+    aggregate:
+      session_count
+      avg_kps
+      avg_accuracy
+      total_keystrokes
+    order_by: started_hour asc
+  }
 }
 
+# description="Layout-agnostic physical key metadata (hand, finger, row, column) per layout."
 source: key_layout is duckdb.table('typing.key_layout') extend {
   primary_key: key_id
 }
 
+# description="Individual keystroke events with biomechanical timing (iki_ms, dwell_ms, flight_ms) and layout-joined motion features."
 source: keystrokes is duckdb.table('typing.keystrokes') extend {
+  # description="Parent typing session record."
   join_one: session is sessions on session_id = session.id
+  # description="Physical layout metadata for expected_key."
   join_one: layout is key_layout on layout_key_id = layout.key_id
+  # description="Physical layout metadata for prev_key."
   join_one: prev_layout is key_layout on prev_layout_key_id = prev_layout.key_id
 
   dimension:
+    # description="True when inter-key interval is within valid typing range (0 < iki_ms < 2000)."
     is_valid_iki is iki_ms > 0 and iki_ms < 2000
+    # description="True when dwell time (keyup - keydown) is non-null and in [0, 2000] ms."
     is_valid_dwell is dwell_ms is not null and dwell_ms >= 0 and dwell_ms <= 2000
+    # description="True when flight time (keydown[t] - keyup[t-1]) is non-null and in [-1000, 2000] ms."
     is_valid_flight is flight_ms is not null and flight_ms >= -1000 and flight_ms <= 2000
+    # description="Valid dwell time in ms, or NULL when missing/out of range."
+    valid_dwell_ms is pick dwell_ms when is_valid_dwell else null
+    # description="Valid flight time in ms (negative means key rollover), or NULL when missing/out of range."
+    valid_flight_ms is pick flight_ms when is_valid_flight else null
+    # description="1 when consecutive keys overlapped (flight_ms < 0), otherwise 0."
     is_rollover is pick 1 when flight_ms is not null and flight_ms < 0 else 0
+    # description="1 when actual_key did not match expected_key, otherwise 0."
     is_mistake is pick 1 when is_correct = 0 else 0
+    # description="1 for same-finger bigram (SFB) transition, otherwise 0."
     is_sfb is pick 1
       when prev_layout.hand is not null
        and layout.hand is not null
@@ -65,11 +149,13 @@ source: keystrokes is duckdb.table('typing.keystrokes') extend {
        and prev_layout.finger = layout.finger
        and prev_key != expected_key
       else 0
+    # description="1 for hand-alternation bigram transition, otherwise 0."
     is_alternation is pick 1
       when prev_layout.hand is not null
        and layout.hand is not null
        and prev_layout.hand != layout.hand
       else 0
+    # description="Biomechanical bigram transition class: START, UNMAPPED, REPEAT, ALT, SFB, or ROLL."
     motion_type is
       pick 'START' when prev_key is null or prev_key = ''
       pick 'UNMAPPED' when layout.hand is null or prev_layout.hand is null
@@ -77,16 +163,20 @@ source: keystrokes is duckdb.table('typing.keystrokes') extend {
       pick 'ALT' when prev_layout.hand != layout.hand
       pick 'SFB' when prev_layout.finger = layout.finger
       else 'ROLL'
+    # description="Row name for expected_key or 'unmapped'."
     row_group is layout.row_name ?? 'unmapped'
+    # description="Row transition label (e.g. 'home->top', 'SAME_ROW', or 'UNMAPPED')."
     row_jump is
       pick 'UNMAPPED' when prev_layout.row_name is null or layout.row_name is null
       pick 'SAME_ROW' when prev_layout.row_name = layout.row_name
       else concat(prev_layout.row_name, '->', layout.row_name)
+    # description="1 when mistake matches expected_key case-insensitively (missed Shift), otherwise 0."
     is_shift_drop is pick 1
       when is_correct = 0
        and lower(expected_key) = lower(actual_key)
        and expected_key != actual_key
       else 0
+    # description="Error classification: OK, SHIFT_DROP, OFF_BY_ONE_NUM, ROW_MEMORY_DRIFT, or OTHER_MISS."
     error_class is
       pick 'OK' when is_correct = 1
       pick 'SHIFT_DROP' when lower(expected_key) = lower(actual_key) and expected_key != actual_key
@@ -97,17 +187,40 @@ source: keystrokes is duckdb.table('typing.keystrokes') extend {
       else 'OTHER_MISS'
 
   measure:
+    # description="Total number of keystroke rows."
     press_count is count()
+    # description="Total number of mistyped keystrokes."
     mistake_count is sum(is_mistake)
+    # description="Mistake ratio (0.0 to 1.0)."
     error_rate is sum(is_mistake) / nullif(count(), 0)
+    # description="Mean inter-key interval in ms, rounded to nearest integer."
     avg_iki_ms is round(avg(iki_ms))
-    median_iki_ms is round(avg(iki_ms))
-    p90_iki_ms is round(max(iki_ms))
+    # description="Exact median (p50) inter-key interval in ms via DuckDB quantile_cont."
+    median_iki_ms is round(quantile_cont!(iki_ms, 0.5) + count() * 0)
+    # description="Exact 25th percentile inter-key interval in ms via DuckDB quantile_cont."
+    p25_iki_ms is round(quantile_cont!(iki_ms, 0.25) + count() * 0)
+    # description="Exact 75th percentile inter-key interval in ms via DuckDB quantile_cont."
+    p75_iki_ms is round(quantile_cont!(iki_ms, 0.75) + count() * 0)
+    # description="Exact 90th percentile inter-key interval in ms via DuckDB quantile_cont."
+    p90_iki_ms is round(quantile_cont!(iki_ms, 0.9) + count() * 0)
+    # description="Interquartile range (p75 - p25) of IKI in ms via DuckDB quantile_cont."
+    iqr_iki_ms is round((quantile_cont!(iki_ms, 0.75) - quantile_cont!(iki_ms, 0.25)) + count() * 0)
+    # description="Count of keystrokes with valid dwell_ms."
     dwell_sample_count is count() { where: is_valid_dwell }
+    # description="Mean valid dwell time (keyup - keydown) in ms."
     avg_dwell_ms is round(avg(dwell_ms) { where: is_valid_dwell })
+    # description="Exact median valid dwell time in ms via DuckDB quantile_cont."
+    median_dwell_ms is round(quantile_cont!(valid_dwell_ms, 0.5) + count() * 0)
+    # description="Exact 90th percentile valid dwell time in ms via DuckDB quantile_cont."
+    p90_dwell_ms is round(quantile_cont!(valid_dwell_ms, 0.9) + count() * 0)
+    # description="Mean valid flight time (keydown[t] - keyup[t-1]) in ms."
     avg_flight_ms is round(avg(flight_ms) { where: is_valid_flight })
+    # description="Exact median valid flight time in ms via DuckDB quantile_cont."
+    median_flight_ms is round(quantile_cont!(valid_flight_ms, 0.5) + count() * 0)
+    # description="Fraction of valid flight transitions with rollover overlap (flight_ms < 0)."
     rollover_rate is avg(is_rollover) { where: is_valid_flight }
 
+  # description="Top 20 slowest or highest-error expected keys (at least 3 valid samples)."
   view: key_bottlenecks is {
     where: is_valid_iki
     group_by: expected_key
@@ -122,6 +235,7 @@ source: keystrokes is duckdb.table('typing.keystrokes') extend {
     limit: 20
   }
 
+  # description="Mistake counts and average IKI grouped by error classification."
   view: error_class_breakdown is {
     where: is_correct = 0
     group_by: error_class
@@ -131,6 +245,7 @@ source: keystrokes is duckdb.table('typing.keystrokes') extend {
     order_by: mistake_count desc
   }
 
+  # description="Speed and error rate grouped by physical row transitions (at least 5 samples)."
   view: row_jump_breakdown is {
     where: is_valid_iki and prev_key is not null and prev_key != ''
     group_by: row_jump
@@ -144,6 +259,7 @@ source: keystrokes is duckdb.table('typing.keystrokes') extend {
     order_by: avg_iki_ms desc
   }
 
+  # description="Top 20 slowest bigrams with SFB and alternation rates (at least 2 valid samples)."
   view: bigram_bottlenecks is {
     where: is_valid_iki and prev_key is not null and prev_key != ''
     group_by: prev_key, expected_key
@@ -160,6 +276,7 @@ source: keystrokes is duckdb.table('typing.keystrokes') extend {
     limit: 20
   }
 
+  # description="Top 25 expected-vs-actual mistake pairs with error class."
   view: confusion_matrix is {
     where: is_correct = 0
     group_by: expected_key, actual_key, error_class
@@ -168,6 +285,7 @@ source: keystrokes is duckdb.table('typing.keystrokes') extend {
     limit: 25
   }
 
+  # description="Aggregate fatigue curve across session quartiles Q1 through Q4."
   view: fatigue_curve is {
     where: is_valid_iki and quartile >= 1 and quartile <= 4
     group_by: quartile
@@ -179,6 +297,7 @@ source: keystrokes is duckdb.table('typing.keystrokes') extend {
     order_by: quartile asc
   }
 
+  # description="Speed and error rate grouped by key category (kana, alpha, number, symbol)."
   view: category_breakdown is {
     where: is_valid_iki
     group_by: key_category
@@ -191,6 +310,7 @@ source: keystrokes is duckdb.table('typing.keystrokes') extend {
     order_by: median_iki_ms desc
   }
 
+  # description="Speed and error rate split by whether Shift was pressed."
   view: shift_breakdown is {
     where: is_valid_iki
     group_by: shift_key
@@ -203,6 +323,7 @@ source: keystrokes is duckdb.table('typing.keystrokes') extend {
     order_by: shift_key asc
   }
 
+  # description="Speed and error rate grouped by bigram motion type (SFB, ROLL, ALT, REPEAT, UNMAPPED)."
   view: motion_breakdown is {
     where: is_valid_iki and motion_type != 'START'
     group_by: motion_type
@@ -216,6 +337,7 @@ source: keystrokes is duckdb.table('typing.keystrokes') extend {
     order_by: avg_iki_ms desc
   }
 
+  # description="Speed and error rate grouped by physical keyboard row."
   view: row_breakdown is {
     where: is_valid_iki
     group_by: row_group
@@ -229,6 +351,7 @@ source: keystrokes is duckdb.table('typing.keystrokes') extend {
     order_by: avg_iki_ms desc
   }
 
+  # description="Mistakes caused by missed or dropped Shift key."
   view: shift_drop_mistakes is {
     where: is_shift_drop = 1
     group_by: expected_key, actual_key
@@ -238,6 +361,7 @@ source: keystrokes is duckdb.table('typing.keystrokes') extend {
     order_by: mistake_count desc
   }
 
+  # description="Speed and error rate grouped by assigned hand and finger."
   view: layout_biomechanics is {
     where: is_valid_iki and layout.hand is not null
     group_by: layout.hand, layout.finger
@@ -248,10 +372,74 @@ source: keystrokes is duckdb.table('typing.keystrokes') extend {
       p90_iki_ms
     order_by: median_iki_ms desc
   }
+
+  # description="Per-session comparison of IKI quantiles, dwell/flight timing, rollover rate, and error rate."
+  view: session_comparison is {
+    where: is_valid_iki
+    group_by:
+      session_id
+      session.started_at
+      session.problem_title
+      session.input_mode
+    aggregate:
+      press_count
+      mistake_count
+      error_rate
+      median_iki_ms
+      p90_iki_ms
+      iqr_iki_ms
+      median_dwell_ms
+      median_flight_ms
+      rollover_rate
+    order_by: session_id desc
+    limit: 20
+  }
+
+  # description="Per-session quartile fatigue progression with IKI, dwell, and flight medians."
+  view: fatigue_by_session is {
+    where: is_valid_iki and quartile >= 1 and quartile <= 4
+    group_by: session_id, quartile
+    aggregate:
+      press_count
+      error_rate
+      median_iki_ms
+      avg_iki_ms
+      median_dwell_ms
+      median_flight_ms
+    order_by: session_id desc, quartile asc
+    limit: 80
+  }
+
+  # description="Detailed mistake breakdown by hand, finger, and error class."
+  view: finger_error_breakdown is {
+    where: is_correct = 0 and layout.hand is not null
+    group_by: layout.hand, layout.finger, error_class
+    aggregate:
+      mistake_count is count()
+      median_iki_ms
+    order_by: mistake_count desc
+    limit: 30
+  }
+
+  # description="Dwell time, flight time, and rollover rate summarized by bigram motion type."
+  view: dwell_flight_summary is {
+    where: (is_valid_dwell or is_valid_flight) and motion_type != 'START'
+    group_by: motion_type
+    aggregate:
+      press_count
+      dwell_sample_count
+      median_dwell_ms
+      p90_dwell_ms
+      median_flight_ms
+      rollover_rate
+    order_by: median_dwell_ms desc
+  }
 }
 
+# description="Completed kana token attempts with chosen romaji spelling pattern and timing."
 source: kana_attempts is duckdb.table('typing.kana_attempts') extend {
   dimension:
+    # description="Kana complexity class: YOON_DIGRAPH, SOKUON, HATSUON, or SINGLE_KANA."
     kana_group is
       pick 'YOON_DIGRAPH' when length(kana) >= 2
       pick 'SOKUON' when kana = 'っ'
@@ -259,13 +447,22 @@ source: kana_attempts is duckdb.table('typing.kana_attempts') extend {
       else 'SINGLE_KANA'
 
   measure:
+    # description="Number of kana attempt records."
     sample_count is count()
+    # description="Fraction of attempts completed with zero mistakes."
     clean_rate is avg(is_clean)
+    # description="Fraction of attempts containing at least one mistake."
     error_rate is 1.0 - avg(is_clean)
-    median_ms is round(avg(total_ms))
+    # description="Exact median total time per kana token in ms via DuckDB quantile_cont."
+    median_ms is round(quantile_cont!(total_ms, 0.5) + count() * 0)
+    # description="Exact 90th percentile total time per kana token in ms via DuckDB quantile_cont."
+    p90_ms is round(quantile_cont!(total_ms, 0.9) + count() * 0)
+    # description="Mean total time per kana token in ms."
     avg_ms is round(avg(total_ms))
+    # description="Average number of keystrokes used per kana token."
     avg_keys is avg(key_count)
 
+  # description="Efficiency comparison between yoon digraphs, sokuon, hatsuon, and single kana."
   view: yoon_vs_single_kana is {
     group_by: kana_group
     aggregate:
@@ -273,28 +470,33 @@ source: kana_attempts is duckdb.table('typing.kana_attempts') extend {
       clean_rate
       error_rate
       median_ms
+      p90_ms
       avg_ms
       avg_keys
     order_by: avg_ms desc
   }
 
+  # description="Spelling pattern speed and error comparison for each kana."
   view: spelling_efficiency is {
     group_by: kana, chosen_pattern
     aggregate:
       sample_count
       median_ms
+      p90_ms
       avg_ms
       error_rate
       avg_keys
     order_by: kana asc, median_ms asc
   }
 
+  # description="Spelling pattern speed and error breakdown conditioned on preceding key."
   view: spelling_by_prev_key is {
     where: prev_key is not null and prev_key != ''
     group_by: kana, prev_key, chosen_pattern
     aggregate:
       sample_count
       median_ms
+      p90_ms
       error_rate
     order_by: kana asc, prev_key asc, median_ms asc
   }
