@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { sanitizeDwellMs, sanitizeFlightMs } from "../client/biomechanics.ts";
 import type {
   KeyboardLayout,
   KeyMappingEntry,
@@ -103,6 +104,8 @@ export class TypingDatabase {
         prev_layout_key_id TEXT NOT NULL,
         physical_code TEXT,
         shift_key INTEGER NOT NULL DEFAULT 0,
+        dwell_ms REAL,
+        flight_ms REAL,
         FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
       );
 
@@ -153,6 +156,8 @@ export class TypingDatabase {
     ensureColumn("key_layout", "physical_code", "TEXT");
     ensureColumn("keystrokes", "physical_code", "TEXT");
     ensureColumn("keystrokes", "shift_key", "INTEGER NOT NULL DEFAULT 0");
+    ensureColumn("keystrokes", "dwell_ms", "REAL");
+    ensureColumn("keystrokes", "flight_ms", "REAL");
     ensureColumn("sessions", "input_mode", "TEXT NOT NULL DEFAULT 'romaji'");
     ensureColumn("sessions", "composition_count", "INTEGER NOT NULL DEFAULT 0");
     ensureColumn("sessions", "backspace_count", "INTEGER NOT NULL DEFAULT 0");
@@ -451,9 +456,9 @@ export class TypingDatabase {
       const insertStroke = this.db.query(`
         INSERT INTO keystrokes (
           session_id, sentence_index, seq_no, expected_key, actual_key, is_correct,
-          prev_key, iki_ms, key_category, quartile, kana_context,
+          prev_key, iki_ms, dwell_ms, flight_ms, key_category, quartile, kana_context,
           layout_id, layout_key_id, prev_layout_key_id, physical_code, shift_key
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
 
       for (const stroke of data.keystrokes) {
@@ -468,6 +473,8 @@ export class TypingDatabase {
           stroke.isCorrect ? 1 : 0,
           stroke.prevKey,
           Math.max(0, Math.min(stroke.ikiMs, 10000)),
+          sanitizeDwellMs(stroke.dwellMs),
+          sanitizeFlightMs(stroke.flightMs),
           stroke.keyCategory,
           stroke.quartile,
           stroke.kanaContext,

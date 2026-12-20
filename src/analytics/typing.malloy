@@ -54,6 +54,9 @@ source: keystrokes is duckdb.table('typing.keystrokes') extend {
 
   dimension:
     is_valid_iki is iki_ms > 0 and iki_ms < 2000
+    is_valid_dwell is dwell_ms is not null and dwell_ms >= 0 and dwell_ms <= 2000
+    is_valid_flight is flight_ms is not null and flight_ms >= -1000 and flight_ms <= 2000
+    is_rollover is pick 1 when flight_ms is not null and flight_ms < 0 else 0
     is_mistake is pick 1 when is_correct = 0 else 0
     is_sfb is pick 1
       when prev_layout.hand is not null
@@ -100,6 +103,10 @@ source: keystrokes is duckdb.table('typing.keystrokes') extend {
     avg_iki_ms is round(avg(iki_ms))
     median_iki_ms is round(avg(iki_ms))
     p90_iki_ms is round(max(iki_ms))
+    dwell_sample_count is count() { where: is_valid_dwell }
+    avg_dwell_ms is round(avg(dwell_ms) { where: is_valid_dwell })
+    avg_flight_ms is round(avg(flight_ms) { where: is_valid_flight })
+    rollover_rate is avg(is_rollover) { where: is_valid_flight }
 
   view: key_bottlenecks is {
     where: is_valid_iki
