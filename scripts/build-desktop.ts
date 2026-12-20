@@ -5,6 +5,7 @@ import {
   buildStaticClient,
   compileServerBinary,
   runCommandOrThrow,
+  stageBundledMlModel,
   stageDuckdbExtensions,
 } from "./build-app.ts";
 
@@ -57,16 +58,23 @@ async function main(): Promise<void> {
   mkdirSync(join(resourcesOutDir, "analytics"), { recursive: true });
   mkdirSync(join(resourcesOutDir, "Frameworks"), { recursive: true });
   mkdirSync(join(resourcesOutDir, "duckdb-extensions"), { recursive: true });
+  mkdirSync(join(resourcesOutDir, "ml-model"), { recursive: true });
   mkdirSync(binariesOutDir, { recursive: true });
 
-  console.log("[1/5] Building static client assets...");
+  console.log("[1/5] Building static client assets (incl. ML worker & WASM)...");
   await buildStaticClient(projectRoot, join(resourcesOutDir, "client"));
 
-  console.log("[2/5] Copying config and Malloy model resources...");
+  console.log("[2/5] Copying config, Malloy model, and optional ML model resources...");
   cpSync(join(projectRoot, "config"), join(resourcesOutDir, "config"), { recursive: true });
   copyFileSync(
     join(projectRoot, "src", "analytics", "typing.malloy"),
     join(resourcesOutDir, "analytics", "typing.malloy")
+  );
+  const mlBundle = stageBundledMlModel(projectRoot, join(resourcesOutDir, "ml-model"));
+  console.log(
+    mlBundle.bundled
+      ? `  Bundled ML artifacts: ${mlBundle.files.join(", ")}`
+      : "  No local trained model in data/ml/ (ml-model staged empty)."
   );
 
   console.log(`[3/5] Bundling DuckDB native bindings (darwin-${process.arch})...`);

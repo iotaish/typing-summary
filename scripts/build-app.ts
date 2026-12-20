@@ -75,7 +75,44 @@ function buildInfoPlist(version: string): string {
 `;
 }
 
+export const ML_WASM_RUNTIME_FILES = [
+  "ort-wasm-simd-threaded.wasm",
+  "ort-wasm-simd-threaded.mjs",
+] as const;
+
+export function stageMlWasmAssets(projectRoot: string, wasmOutDir: string): string[] {
+  const ortDistDir = join(projectRoot, "node_modules", "onnxruntime-web", "dist");
+  mkdirSync(wasmOutDir, { recursive: true });
+  const copied: string[] = [];
+  for (const fileName of ML_WASM_RUNTIME_FILES) {
+    const src = join(ortDistDir, fileName);
+    if (!existsSync(src)) {
+      throw new Error(`Missing ONNX Runtime Web WASM asset: ${src}. Run 'bun install' first.`);
+    }
+    copyFileSync(src, join(wasmOutDir, fileName));
+    copied.push(fileName);
+  }
+  return copied;
+}
+
+export function stageBundledMlModel(
+  projectRoot: string,
+  mlModelOutDir: string
+): { bundled: boolean; files: string[] } {
+  mkdirSync(mlModelOutDir, { recursive: true });
+  const mlDir = join(projectRoot, "data", "ml");
+  const modelSrc = join(mlDir, "model.onnx");
+  const manifestSrc = join(mlDir, "model-manifest.json");
+  if (!existsSync(modelSrc) || !existsSync(manifestSrc)) {
+    return { bundled: false, files: [] };
+  }
+  copyFileSync(modelSrc, join(mlModelOutDir, "model.onnx"));
+  copyFileSync(manifestSrc, join(mlModelOutDir, "model-manifest.json"));
+  return { bundled: true, files: ["model.onnx", "model-manifest.json"] };
+}
+
 export async function buildStaticClient(projectRoot: string, clientOutDir: string): Promise<void> {
+  mkdirSync(clientOutDir, { recursive: true });
   const result = await Bun.build({
     entrypoints: [join(projectRoot, "src", "client", "app.ts")],
     target: "browser",
@@ -87,6 +124,20 @@ export async function buildStaticClient(projectRoot: string, clientOutDir: strin
     throw new Error(`Client build failed:\n${details}`);
   }
   await Bun.write(join(clientOutDir, "app.js"), result.outputs[0]);
+
+  const workerResult = await Bun.build({
+    entrypoints: [join(projectRoot, "src", "client", "ml", "inference-worker.ts")],
+    target: "browser",
+    format: "esm",
+    minify: true,
+  });
+  if (!workerResult.success) {
+    const details = workerResult.logs.map((log) => log.message).join("\n");
+    throw new Error(`ML worker build failed:\n${details}`);
+  }
+  await Bun.write(join(clientOutDir, "ml-worker.js"), workerResult.outputs[0]);
+  stageMlWasmAssets(projectRoot, join(clientOutDir, "ml-wasm"));
+
   copyFileSync(
     join(projectRoot, "src", "client", "index.html"),
     join(clientOutDir, "index.html")
@@ -253,6 +304,7 @@ async function main(): Promise<void> {
   const configOutDir = join(resourcesDir, "config");
   const analyticsOutDir = join(resourcesDir, "analytics");
   const extensionsOutDir = join(resourcesDir, "duckdb-extensions");
+  const mlModelOutDir = join(resourcesDir, "ml-model");
   const executablePath = join(macosDir, "TypingSummary");
 
   rmSync(appBundleDir, { recursive: true, force: true });
@@ -262,16 +314,23 @@ async function main(): Promise<void> {
   mkdirSync(configOutDir, { recursive: true });
   mkdirSync(analyticsOutDir, { recursive: true });
   mkdirSync(extensionsOutDir, { recursive: true });
+  mkdirSync(mlModelOutDir, { recursive: true });
 
-  console.log("[1/6] Building static client assets...");
+  console.log("[1/6] Building static client assets (incl. ML worker & WASM)...");
   await buildStaticClient(projectRoot, clientOutDir);
 
-  console.log("[2/6] Copying config and Malloy model resources...");
+  console.log("[2/6] Copying config, Malloy model, and optional ML model resources...");
   cpSync(join(projectRoot, "config"), configOutDir, { recursive: true });
   copyFileSync(
     join(projectRoot, "src", "analytics", "typing.malloy"),
     join(analyticsOutDir, "typing.malloy")
   );
+  const mlBundle = stageBundledMlModel(projectRoot, mlModelOutDir);
+  if (mlBundle.bundled) {
+    console.log(`  Bundled ML artifacts: ${mlBundle.files.join(", ")}`);
+  } else {
+    console.log("  No local trained model in data/ml/ (app will run with ML gracefully unavailable).");
+  }
 
   console.log(`[3/6] Bundling DuckDB native bindings (darwin-${arch})...`);
   const libDuckdbDest = join(frameworksDir, "libduckdb.dylib");
