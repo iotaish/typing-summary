@@ -1,0 +1,53 @@
+[project]
+name = "typing-ml"
+version = "0.1.0"
+description = "PyTorch biomechanical time-series training, calibration, and ONNX export pipeline for Typing Summary"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "duckdb>=2.0.1",
+    "numpy>=2.5.5",
+    "onnx>=1.24.0",
+    "onnxruntime>=1.32.0",
+    "polars>=2.2.0",
+    "pyarrow>=26.0.1",
+    "pydantic>=2.14.4",
+    "pyyaml>=6.0.5",
+    "scikit-learn>=1.10.0",
+    "torch>=2.16.0",
+    "typer>=0.29.5",
+]
+
+[project.scripts]
+typing-ml = "typing_ml.cli:app"
+
+[build-system]
+requires = ["uv_build"]
+build-backend = "uv_build"
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E501"]
+
+[tool.pyright]
+include = ["src", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[dependency-groups]
+dev = [
+    "pyright>=1.1.414",
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+]
