@@ -387,3 +387,234 @@ export interface GuardedMalloyQueryResult extends MalloyQueryResult {
   executionMs: number;
   diagnostics?: MalloyDiagnostic[];
 }
+
+export interface MlBaselineStats {
+  log_iki_median: number;
+  log_iki_mad: number;
+  log_dwell_median: number;
+  log_dwell_mad: number;
+  flight_slog_median: number;
+  flight_slog_mad: number;
+  error_rate: number;
+  sample_count: number;
+}
+
+export interface MlPersonalBaseline {
+  key_stats: Record<string, MlBaselineStats>;
+  motion_stats: Record<string, MlBaselineStats>;
+  global_stats: MlBaselineStats;
+  cold_start_stats: MlBaselineStats;
+}
+
+export interface MlCalibrationInfo {
+  temperature: number;
+  val_ece_before: number;
+  val_ece_after: number;
+  val_brier_before: number;
+  val_brier_after: number;
+}
+
+export interface MlTimingBoundsSpec {
+  storage_min: number;
+  storage_max: number;
+  valid_min_exclusive?: number | null;
+  valid_max_exclusive?: number | null;
+  valid_min_inclusive?: number | null;
+  valid_max_inclusive?: number | null;
+}
+
+export interface MlModelManifest {
+  schema_version: string;
+  contract_name: string;
+  model_version: string;
+  model_arch: string;
+  selected_model: string;
+  created_at: string;
+  onnx_file: string;
+  model_size_bytes: number;
+  onnx_opset: number;
+  onnx_max_abs_diff: number;
+  scope: {
+    input_modes: string[];
+    min_session_keystrokes: number;
+    window_size: number;
+    horizon_k: number;
+  };
+  clamping_and_validity: {
+    iki_ms: MlTimingBoundsSpec;
+    dwell_ms: MlTimingBoundsSpec;
+    flight_ms: MlTimingBoundsSpec;
+  };
+  baseline_normalization: {
+    eps_ms: number;
+    flight_log_scale_ms: number;
+    min_key_samples: number;
+    fallback_hierarchy: string[];
+    mad_scale_factor: number;
+    min_scale_log: number;
+    clip_z: [number, number];
+    cold_start_defaults: {
+      iki_ms: number;
+      dwell_ms: number;
+      flight_ms: number;
+    };
+    formulas: {
+      iki_log_rel: string;
+      dwell_log_rel: string;
+      flight_signed_log: string;
+      flight_rel: string;
+    };
+  };
+  categorical_mappings: {
+    row_indices: Record<string, number>;
+    row_jump_divisor: number;
+    motion_types: string[];
+    hands: string[];
+    fingers: string[];
+  };
+  tensors: {
+    seq_features: {
+      dtype: string;
+      layout: string;
+      shape: [string, number, number];
+      padding: string;
+      channels: string[];
+    };
+    next_key_features: {
+      dtype: string;
+      shape: [string, number];
+      features: string[];
+    };
+    outputs: {
+      slip_logit: {
+        dtype: string;
+        shape: [string, number];
+        calibration: string;
+      };
+      next_log_iki_pred: {
+        dtype: string;
+        shape: [string, number];
+      };
+    };
+    fatigue_score: {
+      range: [number, number];
+      ema_alpha: number;
+      weights: {
+        slip_prob: number;
+        iki_residual: number;
+        tempo_drift: number;
+        dwell_drift: number;
+      };
+      formula: string;
+    };
+  };
+  calibration: MlCalibrationInfo;
+  baseline: MlPersonalBaseline;
+  benchmark: Record<string, unknown>;
+}
+
+export interface MlStrokeInput {
+  expectedKey: string;
+  actualKey: string;
+  isCorrect: boolean;
+  prevKey: string | null;
+  ikiMs: number;
+  dwellMs?: number | null;
+  flightMs?: number | null;
+  shiftKey?: boolean;
+  hand?: string | null;
+  finger?: string | null;
+  rowName?: string | null;
+  needsShift?: boolean;
+  motionType?: string;
+  rowJumpAbs?: number;
+}
+
+export interface MlNextKeyHint {
+  expectedKey: string;
+  hand?: string | null;
+  finger?: string | null;
+  rowName?: string | null;
+  needsShift?: boolean;
+}
+
+export interface MlExtractedTensors {
+  seqFeatures: Float32Array;
+  nextKeyFeatures: Float32Array;
+  currentIkiZ: number;
+  tempoDrift: number;
+  dwellDrift: number;
+  stepIndex: number;
+  elapsedMs: number;
+}
+
+export interface MlPrediction {
+  stepIndex: number;
+  nextExpectedKey: string;
+  slipLogit: number;
+  slipProb: number;
+  nextLogIkiPred: number;
+  fatigueScore: number;
+  tempoDrift: number;
+  dwellDrift: number;
+  inferenceMs: number;
+  timestampMs: number;
+}
+
+export interface MlLatencyStats {
+  count: number;
+  p50Ms: number;
+  p95Ms: number;
+  p99Ms: number;
+  maxMs: number;
+}
+
+export type MlPredictorStatus = "idle" | "loading" | "ready" | "unavailable" | "error";
+
+export type MlWorkerRequest =
+  | {
+      type: "init";
+      id: number;
+      modelUrl: string;
+      wasmPaths: string;
+      temperature: number;
+      windowSize: number;
+      numChannels: number;
+      numNextFeatures: number;
+    }
+  | {
+      type: "predict";
+      id: number;
+      seqFeatures: Float32Array;
+      nextKeyFeatures: Float32Array;
+      windowSize: number;
+      numChannels: number;
+      numNextFeatures: number;
+    }
+  | {
+      type: "dispose";
+      id: number;
+    };
+
+export type MlWorkerResponse =
+  | {
+      type: "ready";
+      id: number;
+    }
+  | {
+      type: "prediction";
+      id: number;
+      slipLogit: number;
+      slipProb: number;
+      nextLogIkiPred: number;
+      inferenceMs: number;
+    }
+  | {
+      type: "disposed";
+      id: number;
+    }
+  | {
+      type: "error";
+      id: number;
+      message: string;
+    };
