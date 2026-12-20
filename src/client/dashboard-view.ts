@@ -1,11 +1,14 @@
 import type {
+  AgentConfig,
   AnalyticsOverview,
+  CustomDrillRequest,
   FatigueRow,
   KeyMappingEntry,
   MalloyQueryResult,
   MlStatusResponse,
   SessionSummaryRow,
 } from "../shared/types.ts";
+import { AgentChatController } from "./agent-chat.ts";
 import type { TypingRiskPredictor } from "./ml/predictor.ts";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -25,7 +28,9 @@ export class DashboardView {
   private readonly onRefresh: () => Promise<AnalyticsOverview>;
   private readonly onRunMalloy: (queryName: string, customQuery?: string) => Promise<MalloyQueryResult>;
   private readonly onFetchMlStatus?: () => Promise<MlStatusResponse>;
+  private readonly agentChat: AgentChatController;
   private predictor: TypingRiskPredictor | null = null;
+  private agentHealthChecked = false;
   private readonly engineBadge: HTMLElement;
   private readonly mlModelCard: HTMLElement;
   private readonly mlModelBadge: HTMLElement;
@@ -51,11 +56,15 @@ export class DashboardView {
   constructor(
     onRefresh: () => Promise<AnalyticsOverview>,
     onRunMalloy: (queryName: string, customQuery?: string) => Promise<MalloyQueryResult>,
-    onFetchMlStatus?: () => Promise<MlStatusResponse>
+    onFetchMlStatus?: () => Promise<MlStatusResponse>,
+    onLaunchCustomDrill?: (req: CustomDrillRequest) => Promise<void>
   ) {
     this.onRefresh = onRefresh;
     this.onRunMalloy = onRunMalloy;
     this.onFetchMlStatus = onFetchMlStatus;
+    this.agentChat = new AgentChatController({
+      onLaunchDrill: onLaunchCustomDrill ?? (async () => {}),
+    });
 
     this.engineBadge = document.querySelector('[data-role="engine-badge"]')!;
     this.mlModelCard = document.querySelector('[data-role="ml-model-card"]')!;
@@ -206,6 +215,10 @@ export class DashboardView {
     this.updateMlLatency();
   }
 
+  public configureAgent(config?: AgentConfig): void {
+    this.agentChat.configure(config);
+  }
+
   public async load(): Promise<void> {
     const [data, mlStatus] = await Promise.all([
       this.onRefresh(),
@@ -214,6 +227,10 @@ export class DashboardView {
     this.latestOverview = data;
     this.render(data);
     if (mlStatus) this.renderMlStatus(mlStatus);
+    if (!this.agentHealthChecked) {
+      this.agentHealthChecked = true;
+      void this.agentChat.checkHealth();
+    }
   }
 
   private renderEmpty(target: HTMLTableSectionElement, message: string): void {
