@@ -436,8 +436,17 @@ export class TypingServer {
               return this.json(await this.analytics.getModelSchema());
             }
 
+            if (path === "/api/analytics/malloy/validate" && req.method === "POST") {
+              const body = (await req.json()) as { customQuery?: string };
+              return this.json(await this.analytics.validateAdhocQuery(body.customQuery ?? ""));
+            }
+
             if (path === "/api/analytics/malloy/run" && req.method === "POST") {
-              const body = (await req.json()) as { queryName?: string; customQuery?: string };
+              const body = (await req.json()) as {
+                queryName?: string;
+                customQuery?: string;
+                limit?: number;
+              };
               const custom = body.customQuery?.trim();
               const presets = this.analytics.getAvailableQueries();
               const matchedPreset = body.queryName
@@ -445,7 +454,7 @@ export class TypingServer {
                 : undefined;
               const result =
                 custom && (!matchedPreset || custom !== matchedPreset.snippet.trim())
-                  ? await this.analytics.runAdhocQuery(custom)
+                  ? await this.analytics.runAdhocQuery(custom, { limit: body.limit })
                   : await this.analytics.runNamedQuery(body.queryName ?? "key_bottlenecks");
               return this.json(result);
             }
