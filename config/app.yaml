@@ -23,3 +23,19 @@ defaults:
   guideMode: romaji
   layoutId: "custom-default"
   problemSetId: "story-midnight-konbini"
+agent:
+  defaultProvider: ollama
+  providers:
+    ollama:
+      label: "Ollama (ローカル)"
+      baseUrl: "http://127.0.0.1:11434/v1"
+      defaultModel: ""
+    lmstudio:
+      label: "LM Studio (予備)"
+      baseUrl: "http://127.0.0.1:1234/v1"
+      defaultModel: ""
+  temperature: 0.1
+  maxRepairAttempts: 2
+  requestTimeoutMs: 60000
+  defaultRowLimit: 50
+  maxContextRows: 30
