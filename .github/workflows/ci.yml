@@ -36,3 +36,30 @@ jobs:
 
       - name: Build client
         run: bun run build:client
+
+  ml-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ml
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync Python dependencies
+        run: uv sync --frozen
+
+      - name: Lint with Ruff
+        run: uv run ruff check
+
+      - name: Typecheck with Pyright
+        run: uv run pyright
+
+      - name: Run ML tests
+        run: uv run pytest

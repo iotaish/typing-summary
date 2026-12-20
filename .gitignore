@@ -12,6 +12,11 @@ data/*.sqlite-*
 public/dist/
 dist/
 
+# ML artifacts and Python virtual environment
+data/ml/
+ml/.venv/
+ml/artifacts/
+
 # Logs and environment
 *.log
 .env
