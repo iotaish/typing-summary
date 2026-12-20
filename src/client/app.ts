@@ -2,6 +2,7 @@ import type {
   AnalyticsOverview,
   AppConfig,
   CalibrationConfig,
+  CustomDrillRequest,
   KeyboardLayout,
   KeyMappingEntry,
   LayoutInferResponse,
@@ -272,8 +273,19 @@ class TypingApp {
       async () => {
         const statusRes = await fetch("/api/ml/status");
         return (await statusRes.json()) as MlStatusResponse;
+      },
+      async (req: CustomDrillRequest) => {
+        const drillRes = await fetch("/api/drill/custom", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(req),
+        });
+        const problemSet = (await drillRes.json()) as ProblemSet;
+        this.switchView("typing");
+        this.typingView?.loadProblemSet(problemSet);
       }
     );
+    this.dashboardView.configureAgent(bootstrap.config.agent);
 
     const predictor = new TypingRiskPredictor();
     this.typingView.setPredictor(predictor);
