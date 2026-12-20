@@ -669,6 +669,26 @@ export interface MlLatencyStats {
 
 export type MlPredictorStatus = "idle" | "loading" | "ready" | "unavailable" | "error";
 
+export interface MlStatusResponse {
+  available: boolean;
+  modelUrl: string;
+  manifestUrl: string;
+  wasmPaths: string;
+  manifestSummary?: {
+    schema_version?: string;
+    model_version?: string;
+    model_arch?: string;
+    selected_model?: string;
+    model_size_bytes?: number;
+    created_at?: string;
+    train_samples?: number;
+    global_samples?: number;
+    pr_auc?: number | null;
+    roc_auc?: number | null;
+    ece?: number | null;
+  };
+}
+
 export type MlWorkerRequest =
   | {
       type: "init";
