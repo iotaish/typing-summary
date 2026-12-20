@@ -72,6 +72,36 @@ open "dist/Typing Summary.app"
 - **カスタム配列設定＆キャリブレーション**: QWERTYを前提とせず、各キーの `hand` / `finger` / `row` / `layer` / `needsShift` をプリセット読み込み・手動登録・キャリブレーション・YAML/JSONエクスポートで管理できます。
 - **Malloy モデル連携**: `src/analytics/typing.malloy` に分析モデルを定義しており、DuckDB CLI 導入環境では `bun run malloy:check` や Malloy ツールから `data/typing.db` を直接参照できます。
 
+## MCP サーバー連携（stdio）
+
+外部 AI クライアント（Claude Desktop / Cursor / Orca 等）から、`READ_ONLY` DuckDB + Malloy ガードレール経由で打鍵ログを安全に分析できる MCP サーバー（`src/mcp/server.ts`）を提供しています。
+
+```sh
+bun run mcp
+```
+
+### クライアント設定例
+
+```json
+{
+  "mcpServers": {
+    "typing-summary": {
+      "command": "bun",
+      "args": ["run", "mcp"],
+      "cwd": "/path/to/typing-summary",
+      "env": {
+        "TYPING_SUMMARY_DB_PATH": "/path/to/typing.db"
+      }
+    }
+  }
+}
+```
+
+> `TYPING_SUMMARY_DB_PATH` を省略した場合は、`data/typing.db`（アプリモードでは `~/Library/Application Support/typing-summary/typing.db`）を参照します。
+
+- **公開ツール**: `list_views`, `get_model_schema`, `run_view`, `run_malloy_query`（事前コンパイル検証・危険構文遮断・行上限・タイムアウト・修正候補サジェスト付き）, `get_weakness_profile`
+- **公開リソース**: `malloy://model/typing.malloy`
+
 ## ライセンス・サードパーティ表記
 
 本プロジェクトは [MIT License](LICENSE) の下で公開されています。依存パッケージおよび利用ツール・配列プリセットのライセンス表記は [NOTICE](NOTICE) を参照してください。

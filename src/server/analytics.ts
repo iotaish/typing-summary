@@ -7,18 +7,28 @@ import type {
   CategoryRow,
   ConfusionRow,
   FatigueRow,
+  GuardedMalloyQueryResult,
   KeyBottleneckRow,
+  MalloyDiagnosticRange,
   MalloyFieldSchema,
   MalloyJoinSchema,
   MalloyQueryResult,
   MalloySchemaSummary,
   MalloySourceSchema,
+  MalloyValidationResult,
   MalloyViewFieldSchema,
   MalloyViewSchema,
   RomajiTable,
   WeaknessTargetBaseline,
 } from "../shared/types.ts";
 import { TypingDatabase } from "./db.ts";
+import {
+  DEFAULT_ROW_LIMIT,
+  MalloyGuard,
+  type MalloyCompilerProblem,
+  type MalloyGuardOptions,
+  type RestrictedMalloyCompiler,
+} from "./malloy-guard.ts";
 import { SpellingRecommender, type RawKanaPatternRow } from "./recommend.ts";
 
 function quantile(values: number[], q: number): number {
@@ -108,11 +118,19 @@ interface CompiledMalloyModelLike {
 export interface MalloyAnalyticsOptions {
   malloyPath: string;
   duckdbExtensionDir?: string;
+  guardOptions?: MalloyGuardOptions;
 }
 
-interface RuntimeMalloyDriver {
+interface RuntimeMalloyDriver extends RestrictedMalloyCompiler {
   runQuery(query: string): Promise<Array<Record<string, unknown>>>;
   getSchema(): MalloySourceSchema[];
+}
+
+interface CompiledAttemptProblemLike {
+  code?: string;
+  severity?: string;
+  message?: string;
+  at?: { range?: MalloyDiagnosticRange };
 }
 
 export class MalloyAnalyticsService {
@@ -120,6 +138,7 @@ export class MalloyAnalyticsService {
   private readonly recommender: SpellingRecommender;
   private readonly malloyPath: string;
   private readonly duckdbExtensionDir?: string;
+  private readonly guard: MalloyGuard;
   private malloyInitPromise: Promise<RuntimeMalloyDriver | null> | null = null;
   private duckdbConnection: { close(): Promise<void> } | null = null;
   private malloyProbeNote = "bun:sqlite 内蔵エンジンで集計中";
@@ -133,6 +152,7 @@ export class MalloyAnalyticsService {
     this.database = database;
     this.malloyPath = options.malloyPath;
     this.duckdbExtensionDir = options.duckdbExtensionDir;
+    this.guard = new MalloyGuard(options.guardOptions);
     this.recommender = new SpellingRecommender(romaji, config.recommendation);
   }
 
@@ -179,6 +199,53 @@ export class MalloyAnalyticsService {
       return {
         async runQuery(query: string): Promise<Array<Record<string, unknown>>> {
           const result = await modelMaterializer.loadQuery(query).run();
+          const rawRows = result.data.toObject() as Array<Record<string, unknown>>;
+          return rawRows.map((row) => normalizeMalloyValue(row) as Record<string, unknown>);
+        },
+        async compileRestricted(query: string): Promise<{
+          ok: boolean;
+          sql?: string;
+          problems: MalloyCompilerProblem[];
+        }> {
+          try {
+            const qm = modelMaterializer.loadRestrictedQuery(query);
+            const rawProblems = (await qm.validate()) as CompiledAttemptProblemLike[];
+            const problems: MalloyCompilerProblem[] = rawProblems.map((p) => ({
+              code: p.code ?? "compile-error",
+              severity: p.severity ?? "error",
+              message: p.message ?? "Malloy compilation error",
+              ...(p.at?.range ? { range: p.at.range } : {}),
+            }));
+            const hasErrors = problems.some(
+              (p) => p.severity !== "warn" && p.severity !== "warning"
+            );
+            if (hasErrors) {
+              return { ok: false, problems };
+            }
+            const sql = await qm.getSQL();
+            return {
+              ok: true,
+              ...(sql ? { sql } : {}),
+              problems,
+            };
+          } catch (err) {
+            return {
+              ok: false,
+              problems: [
+                {
+                  code: "compile-error",
+                  severity: "error",
+                  message: err instanceof Error ? err.message : String(err),
+                },
+              ],
+            };
+          }
+        },
+        async runRestricted(
+          query: string,
+          rowLimit: number
+        ): Promise<Array<Record<string, unknown>>> {
+          const result = await modelMaterializer.loadRestrictedQuery(query).run({ rowLimit });
           const rawRows = result.data.toObject() as Array<Record<string, unknown>>;
           return rawRows.map((row) => normalizeMalloyValue(row) as Record<string, unknown>);
         },
@@ -356,14 +423,48 @@ export class MalloyAnalyticsService {
     };
   }
 
-  public async runAdhocQuery(customQuery: string): Promise<MalloyQueryResult> {
+  public async validateAdhocQuery(customQuery: string): Promise<MalloyValidationResult> {
     const trimmed = customQuery.trim();
+    const driver = await this.tryInitMalloy();
+    if (!driver) {
+      return {
+        valid: false,
+        query: trimmed,
+        diagnostics: [
+          {
+            code: "runtime-unavailable",
+            severity: "error",
+            message: "自由記述クエリ検証には Malloy (DuckDB) ランタイムが必要です",
+          },
+        ],
+      };
+    }
+    return this.guard.validate(trimmed, driver, driver.getSchema());
+  }
+
+  public async runGuardedAdhocQuery(
+    customQuery: string,
+    options?: { limit?: number; timeoutMs?: number }
+  ): Promise<GuardedMalloyQueryResult> {
+    const trimmed = customQuery.trim();
+    const rowLimit = options?.limit ?? DEFAULT_ROW_LIMIT;
     if (!trimmed) {
       return {
+        ok: false,
         engine: "sqlite",
         queryName: "custom",
         malloySnippet: "",
         rows: [],
+        truncated: false,
+        rowLimit,
+        executionMs: 0,
+        diagnostics: [
+          {
+            code: "empty-query",
+            severity: "error",
+            message: "クエリが空です。",
+          },
+        ],
         note: "クエリが空です",
       };
     }
@@ -371,31 +472,33 @@ export class MalloyAnalyticsService {
     const driver = await this.tryInitMalloy();
     if (!driver) {
       return {
+        ok: false,
         engine: "sqlite",
         queryName: "custom",
         malloySnippet: trimmed,
         rows: [],
+        truncated: false,
+        rowLimit,
+        executionMs: 0,
+        diagnostics: [
+          {
+            code: "runtime-unavailable",
+            severity: "error",
+            message: "自由記述クエリには Malloy (DuckDB) ランタイムが必要です",
+          },
+        ],
         note: "自由記述クエリには Malloy (DuckDB) ランタイムが必要です",
       };
     }
 
-    try {
-      const rows = await driver.runQuery(trimmed);
-      return {
-        engine: "malloy-duckdb",
-        queryName: "custom",
-        malloySnippet: trimmed,
-        rows,
-      };
-    } catch (err) {
-      return {
-        engine: "malloy-duckdb",
-        queryName: "custom",
-        malloySnippet: trimmed,
-        rows: [],
-        note: `Malloyエラー: ${String(err)}`,
-      };
-    }
+    return this.guard.execute(trimmed, driver, driver.getSchema(), options);
+  }
+
+  public async runAdhocQuery(
+    customQuery: string,
+    options?: { limit?: number; timeoutMs?: number }
+  ): Promise<GuardedMalloyQueryResult> {
+    return this.runGuardedAdhocQuery(customQuery, options);
   }
 
   public async getWeaknessProfile(): Promise<{

@@ -359,3 +359,31 @@ export interface MalloySchemaSummary {
   note?: string;
   sources: MalloySourceSchema[];
 }
+
+export interface MalloyDiagnosticRange {
+  start: { line: number; character: number };
+  end: { line: number; character: number };
+}
+
+export interface MalloyDiagnostic {
+  code: string;
+  severity: "error" | "warning";
+  message: string;
+  range?: MalloyDiagnosticRange;
+  suggestions?: string[];
+}
+
+export interface MalloyValidationResult {
+  valid: boolean;
+  query: string;
+  diagnostics: MalloyDiagnostic[];
+  sql?: string;
+}
+
+export interface GuardedMalloyQueryResult extends MalloyQueryResult {
+  ok: boolean;
+  truncated: boolean;
+  rowLimit: number;
+  executionMs: number;
+  diagnostics?: MalloyDiagnostic[];
+}
