@@ -12,6 +12,7 @@ import type {
 } from "../shared/types.ts";
 import { KeystrokeBiomechanicsTracker } from "./biomechanics.ts";
 import { RomajiAutomaton } from "./engine.ts";
+import { computeHomePositions } from "./home-position.ts";
 import type { TypingRiskPredictor } from "./ml/predictor.ts";
 import {
   buildRiskTimelineModel,
@@ -508,6 +509,10 @@ export class TypingView {
     this.liveKeyboard.replaceChildren();
     this.liveKeyMap.clear();
 
+    const homeMarks = new Map(
+      computeHomePositions(this.layoutKeys).map((mark) => [mark.key, mark])
+    );
+
     const rowOrder = ["top", "home", "bottom"] as const;
     const frag = document.createDocumentFragment();
 
@@ -535,6 +540,9 @@ export class TypingView {
         }
         if (this.isWeakKey(entry.key)) {
           kbd.dataset.weak = "true";
+        }
+        if (homeMarks.has(lower)) {
+          kbd.dataset.home = "true";
         }
 
         this.liveKeyMap.set(lower, kbd);
