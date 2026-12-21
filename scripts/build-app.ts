@@ -42,8 +42,50 @@ function escapeXml(value: string): string {
     .replace(/'/g, "&apos;");
 }
 
-function buildInfoPlist(version: string): string {
+function compareVersions(a: string, b: string): number {
+  const pa = a.split(".").map(Number);
+  const pb = b.split(".").map(Number);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+/**
+ * otool -l の出力から minos（バイナリが要求する最小macOSバージョン）をすべて抽出し、最大値を返す。
+ * universal binary はアーキテクチャごとに LC_BUILD_VERSION を持つため minos が複数出現する。
+ */
+export function parseMinOSFromOtool(output: string): string | null {
+  const raws = [...output.matchAll(/minos (\d+(?:\.\d+)*)/g)].map((m) => m[1]);
+  if (raws.length === 0) return null;
+  return raws.reduce((best, raw) => (compareVersions(raw, best) > 0 ? raw : best));
+}
+
+/**
+ * 指定したMach-Oバイナリ群の minos を otool で実測し、バンドル全体の下限（最大値）を返す。
+ * LSMinimumSystemVersion はこの実測値に揃える（宣言とローダーの実強制が乖離しないようにする）。
+ * bun build --compile は実行中のBunランタイムのminosを実行ファイルに引き継ぐため、
+ * ビルドに使うBunの配布元（Homebrew版か公式版か）でこの値が変わりうる。
+ */
+export function measureMinOS(machoPaths: string[]): string {
+  if (machoPaths.length === 0) {
+    throw new Error("measureMinOS: no Mach-O binaries given");
+  }
+  const measured = machoPaths.map((path) => {
+    const minOS = parseMinOSFromOtool(runCommandOrThrow(["otool", "-l", path]));
+    if (minOS === null) {
+      throw new Error(`measureMinOS: minos not found in ${path}`);
+    }
+    return minOS;
+  });
+  return measured.reduce((best, v) => (compareVersions(v, best) > 0 ? v : best));
+}
+
+function buildInfoPlist(version: string, minOS: string): string {
   const safeVersion = escapeXml(version);
+  const safeMinOS = escapeXml(minOS);
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -65,7 +107,7 @@ function buildInfoPlist(version: string): string {
   <key>CFBundleVersion</key>
   <string>${safeVersion}</string>
   <key>LSMinimumSystemVersion</key>
-  <string>13.0</string>
+  <string>${safeMinOS}</string>
   <key>LSUIElement</key>
   <true/>
   <key>NSHighResolutionCapable</key>
@@ -343,7 +385,19 @@ async function main(): Promise<void> {
 
   console.log("[5/6] Compiling standalone server binary...");
   await compileServerBinary(projectRoot, executablePath);
-  writeFileSync(join(contentsDir, "Info.plist"), buildInfoPlist(pkg.version), "utf-8");
+
+  const extensionMachO = readdirSync(extensionsOutDir, { recursive: true })
+    .map((entry) => entry.toString())
+    .filter((name) => name.endsWith(".duckdb_extension"))
+    .map((name) => join(extensionsOutDir, name));
+  const minOS = measureMinOS([
+    executablePath,
+    libDuckdbDest,
+    duckdbNodeDest,
+    ...extensionMachO,
+  ]);
+  console.log(`  Measured minimum macOS across bundle binaries: ${minOS}`);
+  writeFileSync(join(contentsDir, "Info.plist"), buildInfoPlist(pkg.version, minOS), "utf-8");
 
   const identity = Bun.env.CODESIGN_IDENTITY ?? "-";
   console.log(`[6/6] Code-signing bundle (identity: ${identity})...`);
