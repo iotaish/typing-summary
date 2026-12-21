@@ -776,6 +776,24 @@ kbd[data-role="live-key"][data-weak="true"]::after {
   opacity: 0.7;
 }
 
+kbd[data-role="live-key"][data-home="true"]::before {
+  content: "";
+  position: absolute;
+  bottom: 5px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 0.85rem;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--ink-faint);
+}
+
+kbd[data-role="live-key"][data-home="true"][data-pressed="true"]::before,
+kbd[data-role="live-key"][data-home="true"][data-missed="true"]::before {
+  background: #ffffff;
+  opacity: 0.85;
+}
+
 kbd[data-role="live-key"][data-next="true"] {
   border-color: var(--accent);
   background: var(--accent-soft);
