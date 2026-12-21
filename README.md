@@ -50,6 +50,7 @@ open "dist/Typing Summary.app"
 - **打鍵データベース保存先**: `~/Library/Application Support/typing-summary/typing.db`
 - **サーバーログ**: `~/Library/Logs/TypingSummary/server.log`
 - **署名IDの指定**: デフォルトはローカル ad-hoc 署名（`-`）です。Developer ID 等で署名する場合は `CODESIGN_IDENTITY="..." bun run build:app` を指定してください。
+- **リリースビルドのBunと最小macOS**: `bun build --compile` は実行中のBunランタイムのminosを実行ファイルに引き継ぐため、リリース用は公式配布のBun（`bun-darwin-aarch64.zip`・minos 13.0）を使用してください。Homebrew版などminosの高いBunでビルドした場合でも、`LSMinimumSystemVersion` は同梱バイナリ全Mach-Oの実測minos（最大値）から自動設定されるため、宣言と実態がズレません。
 
 ## デスクトップアプリ（Tauri）
 
