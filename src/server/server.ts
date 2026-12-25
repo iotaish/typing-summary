@@ -850,7 +850,9 @@ async function main(): Promise<void> {
   const preferredPort =
     explicitPort !== undefined && Number.isFinite(explicitPort) ? explicitPort : 3000;
 
-  if (paths.mode === "app" && (await probeRunningApp(preferredPort))) {
+  const watchParentStdin = Bun.env.TYPING_SUMMARY_WATCH_STDIN === "1";
+
+  if (paths.mode === "app" && !watchParentStdin && (await probeRunningApp(preferredPort))) {
     const existingUrl = `http://127.0.0.1:${preferredPort}`;
     appendLog(paths.logPath, "info", `Existing instance detected at ${existingUrl}`);
     if (paths.autoOpenBrowser) {
@@ -862,6 +864,18 @@ async function main(): Promise<void> {
   try {
     const server = new TypingServer(paths);
     await server.start(preferredPort, explicitPort === undefined);
+    if (watchParentStdin) {
+      let triggered = false;
+      const onParentGone = () => {
+        if (triggered) return;
+        triggered = true;
+        appendLog(paths.logPath, "info", "Parent stdin closed; shutting down sidecar");
+        void server.shutdown(0);
+      };
+      process.stdin.resume();
+      process.stdin.once("end", onParentGone);
+      process.stdin.once("close", onParentGone);
+    }
   } catch (err) {
     const detail = err instanceof Error ? err.stack ?? err.message : String(err);
     appendLog(paths.logPath, "error", `Fatal startup error: ${detail}`);
