@@ -54,44 +54,32 @@ function markedKeys(keys: KeyMappingEntry[]): string[] {
 }
 
 describe("computeHomePositions", () => {
-  test("QWERTY では各指の定位置8キー（ASDF JKL;）に印が付き、G/H はストレッチとして除外される", () => {
+  test("QWERTY では左右人差し指の定位置2キー（F / J）だけに印が付き、他の指や G / H は除外される", () => {
     const marks = computeHomePositions(expandRows(QWERTY_ROWS));
-    expect(markedKeys(expandRows(QWERTY_ROWS))).toEqual([
-      ";",
-      "a",
-      "d",
-      "f",
-      "j",
-      "k",
-      "l",
-      "s",
-    ]);
+    expect(markedKeys(expandRows(QWERTY_ROWS))).toEqual(["f", "j"]);
     const byKey = new Map(marks.map((m) => [m.key, m]));
     expect(byKey.get("f")).toEqual({ key: "f", hand: "left", finger: "index" });
     expect(byKey.get("j")).toEqual({ key: "j", hand: "right", finger: "index" });
     expect(byKey.has("g")).toBe(false);
     expect(byKey.has("h")).toBe(false);
+    expect(byKey.has("a")).toBe(false);
+    expect(byKey.has("s")).toBe(false);
+    expect(byKey.has("d")).toBe(false);
+    expect(byKey.has("k")).toBe(false);
+    expect(byKey.has("l")).toBe(false);
+    expect(byKey.has(";")).toBe(false);
   });
 
-  test("Dvorak ではホーム段 AOEU HTNS が定位置となり、I/D は除外される", () => {
-    expect(markedKeys(expandRows(DVORAK_ROWS))).toEqual([
-      "a",
-      "e",
-      "h",
-      "n",
-      "o",
-      "s",
-      "t",
-      "u",
-    ]);
+  test("Dvorak では左右人差し指の U / H だけが定位置となり、他の指や I / D は除外される", () => {
+    expect(markedKeys(expandRows(DVORAK_ROWS))).toEqual(["h", "u"]);
   });
 
-  test("人差し指が1列のみのカスタム配列でもそのキーが定位置になる", () => {
+  test("人差し指が1列のみのカスタム配列でもその2キーだけが定位置になる", () => {
     // QWERTY のホーム段から G/H（人差し指のストレッチ列）を除いた8キー配置
     const keys = expandRows(QWERTY_ROWS).filter(
       (k) => !(k.row === "home" && (k.key === "g" || k.key === "h"))
     );
-    expect(markedKeys(keys)).toEqual([";", "a", "d", "f", "j", "k", "l", "s"]);
+    expect(markedKeys(keys)).toEqual(["f", "j"]);
   });
 
   test("ホーム段がなければ空を返す", () => {

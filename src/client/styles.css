@@ -788,12 +788,16 @@ section[data-role="live-key-row"] {
   gap: 0.36rem;
 }
 
+section[data-role="live-key-row"][data-row="top"] {
+  padding-left: 0.35rem;
+}
+
 section[data-role="live-key-row"][data-row="home"] {
-  padding-left: 0.65rem;
+  padding-left: 0.85rem;
 }
 
 section[data-role="live-key-row"][data-row="bottom"] {
-  padding-left: 1.35rem;
+  padding-left: 1.55rem;
 }
 
 kbd[data-role="live-key"] {
@@ -1417,12 +1421,16 @@ section[data-role="editor-row"] {
   align-items: stretch;
 }
 
+section[data-role="heatmap-row"][data-row="top"] {
+  padding-left: 0.6rem;
+}
+
 section[data-role="heatmap-row"][data-row="home"] {
-  padding-left: 0.9rem;
+  padding-left: 1.2rem;
 }
 
 section[data-role="heatmap-row"][data-row="bottom"] {
-  padding-left: 1.8rem;
+  padding-left: 2rem;
 }
 
 section[data-role="editor-row"][data-row="top"] {

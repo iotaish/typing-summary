@@ -158,3 +158,56 @@ stages:
         row: bottom
         col: 10
         prompt: 右手・小指（下段）
+  - id: num
+    label: 数字段（10キー・Spaceでスキップ可）
+    steps:
+      - hand: left
+        finger: pinky
+        row: num
+        col: 1
+        prompt: 左手・小指（数字段）
+      - hand: left
+        finger: ring
+        row: num
+        col: 2
+        prompt: 左手・薬指（数字段）
+      - hand: left
+        finger: middle
+        row: num
+        col: 3
+        prompt: 左手・中指（数字段）
+      - hand: left
+        finger: index
+        row: num
+        col: 4
+        prompt: 左手・人差し指（数字段）
+      - hand: left
+        finger: index
+        row: num
+        col: 5
+        prompt: 左手・人差し指（数字段・内側）
+      - hand: right
+        finger: index
+        row: num
+        col: 6
+        prompt: 右手・人差し指（数字段・内側）
+      - hand: right
+        finger: index
+        row: num
+        col: 7
+        prompt: 右手・人差し指（数字段）
+      - hand: right
+        finger: middle
+        row: num
+        col: 8
+        prompt: 右手・中指（数字段）
+      - hand: right
+        finger: ring
+        row: num
+        col: 9
+        prompt: 右手・薬指（数字段）
+      - hand: right
+        finger: pinky
+        row: num
+        col: 10
+        prompt: 右手・小指（数字段）

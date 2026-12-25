@@ -163,7 +163,7 @@ class TypingApp {
             current.name === "未設定（カスタム配列テンプレート）"
               ? "マイ特殊配列（押下登録済）"
               : current.name,
-          description: "3行なぞり登録により登録された配列",
+          description: "なぞり登録により登録された配列",
           keys: [...mergedMap.values()],
         };
         await this.saveLayoutToServer(updatedLayout);

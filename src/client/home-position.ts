@@ -13,14 +13,14 @@ function colOf(entry: KeyMappingEntry): number {
 }
 
 /**
- * 配列データ（hand / finger / row / col）から、各指のホームポジション（定位置キー）を導出する。
+ * 配列データ（hand / finger / row / col）から、左右の人差し指のホームポジション
+ * （突起キーに相当する F / J 位置）を導出する。
  *
- * - 対象は `row === "home"` かつ Shift 不要のキー。
- * - `(hand, finger)` ごとに1キーを定位置とする。人差し指など複数列を担当する指は、
- *   同手の中指のホームキーに最も近い列を定位置とする（QWERTY なら左人差し指=`F`、右人差し指=`J`。
- *   外側の `G` / `H` はストレッチのため定位置に含めない）。
- * - 同手に中指のホームキーがいないカスタム配列では、その手のホーム段キーの列の平均を基準とする。
- * - 基準からの距離が同点の場合は、左手は内側（小さい列）、右手は内側（大きい列）を優先する。
+ * - 対象は `row === "home"` かつ Shift 不要の左右人差し指（`finger === "index"`）のキー。
+ * - 人差し指が複数列を担当する配列では、同手の中指のホームキーに最も近い列を定位置とする
+ *   （QWERTY なら左人差し指=`F`、右人差し指=`J`。内側の `G` / `H` はストレッチのため除外）。
+ * - 同手に中指のホームキーがないカスタム配列では、その手のホーム段キーの列の平均を基準とする。
+ * - 基準からの距離が同点の場合は、左手は小さい列、右手は大きい列（いずれも中指側）を優先する。
  */
 export function computeHomePositions(keys: KeyMappingEntry[]): HomePositionMark[] {
   const homeKeys = keys.filter(
@@ -37,8 +37,9 @@ export function computeHomePositions(keys: KeyMappingEntry[]): HomePositionMark[
     anchorByHand.set(hand, mean);
   }
 
+  const indexHomeKeys = homeKeys.filter((k) => k.finger === "index");
   const groups = new Map<string, KeyMappingEntry[]>();
-  for (const entry of homeKeys) {
+  for (const entry of indexHomeKeys) {
     const groupId = `${entry.hand}:${entry.finger}`;
     const group = groups.get(groupId);
     if (group) {

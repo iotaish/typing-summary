@@ -310,7 +310,7 @@ export class LayoutEditorView {
     this.boardHost.replaceChildren();
     if (this.layout.keys.length === 0) {
       const p = document.createElement("p");
-      p.textContent = "まだキーが登録されていません。「3行なぞり登録を開始」または下のフォームから追加してください。";
+      p.textContent = "まだキーが登録されていません。「なぞり登録を開始」または下のフォームから追加してください。";
       this.boardHost.appendChild(p);
       return;
     }

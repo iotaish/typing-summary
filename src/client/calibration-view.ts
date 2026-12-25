@@ -7,7 +7,6 @@ import type {
   KeyMappingEntry,
   LayoutInferResponse,
   ObservedKeySample,
-  RowName,
 } from "../shared/types.ts";
 
 interface BrowserKeyboardLayoutMap {
@@ -35,6 +34,62 @@ const SWEEP_COL_ASSIGNMENTS: Array<{ hand: HandSide; finger: FingerName }> = [
   { hand: "right", finger: "pinky" },
 ];
 
+export type SweepRowKey = "num" | "top" | "home" | "bottom";
+
+const SWEEP_ROW_ORDER: readonly SweepRowKey[] = ["num", "top", "home", "bottom"];
+
+const DEFAULT_NUM_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
+
+export function buildSweepEntriesFromRows(
+  rows: Partial<Record<SweepRowKey, string>>
+): KeyMappingEntry[] {
+  const entries: KeyMappingEntry[] = [];
+
+  for (const row of SWEEP_ROW_ORDER) {
+    const text = rows[row] ?? "";
+    const chars = [...text];
+    chars.forEach((rawChar, idx) => {
+      const ch = rawChar.toLowerCase();
+      if (ch === " ") return;
+      const assign = SWEEP_COL_ASSIGNMENTS[idx] ?? { hand: "right", finger: "pinky" };
+      entries.push({
+        key: ch,
+        hand: assign.hand,
+        finger: assign.finger,
+        row,
+        col: idx + 1,
+        layer: "base",
+        needsShift: false,
+        label: ch,
+        source: "calibrated",
+      });
+    });
+  }
+
+  const hasExplicitNumRow = (rows.num ?? "").trim().length > 0;
+  if (!hasExplicitNumRow && entries.length > 0) {
+    const usedKeys = new Set(entries.map((e) => e.key));
+    DEFAULT_NUM_KEYS.forEach((ch, idx) => {
+      if (usedKeys.has(ch)) return;
+      const assign = SWEEP_COL_ASSIGNMENTS[idx] ?? { hand: "right", finger: "pinky" };
+      entries.push({
+        key: ch,
+        hand: assign.hand,
+        finger: assign.finger,
+        row: "num",
+        col: idx + 1,
+        layer: "base",
+        needsShift: false,
+        label: ch,
+        source: "preset",
+        physicalCode: `Digit${ch}`,
+      });
+    });
+  }
+
+  return entries;
+}
+
 export class LayoutCalibrationController {
   private readonly config: CalibrationConfig;
   private readonly onSaveCalibrated: (entries: KeyMappingEntry[]) => Promise<KeyboardLayout>;
@@ -46,7 +101,7 @@ export class LayoutCalibrationController {
   private readonly prompt: HTMLElement;
   private readonly recordedOut: HTMLOutputElement;
   private readonly sweepForm: HTMLFormElement;
-  private readonly sweepInputs: Record<"top" | "home" | "bottom", HTMLInputElement>;
+  private readonly sweepInputs: Record<SweepRowKey, HTMLInputElement>;
   private readonly sweepPreview: HTMLOutputElement;
 
   private active = false;
@@ -71,6 +126,7 @@ export class LayoutCalibrationController {
     this.recordedOut = document.querySelector('[data-role="cal-recorded"]')!;
     this.sweepForm = document.querySelector('[data-role="cal-sweep-form"]')!;
     this.sweepInputs = {
+      num: document.querySelector('[data-sweep-row="num"]')!,
       top: document.querySelector('[data-sweep-row="top"]')!,
       home: document.querySelector('[data-sweep-row="home"]')!,
       bottom: document.querySelector('[data-sweep-row="bottom"]')!,
@@ -105,15 +161,14 @@ export class LayoutCalibrationController {
     document
       .querySelector('[data-action="cal-sweep-clear"]')!
       .addEventListener("click", () => {
-        this.sweepInputs.top.value = "";
-        this.sweepInputs.home.value = "";
-        this.sweepInputs.bottom.value = "";
+        for (const rowKey of SWEEP_ROW_ORDER) {
+          this.sweepInputs[rowKey].value = "";
+        }
         this.updateSweepPreview();
-        this.sweepInputs.top.focus();
+        this.sweepInputs.num.focus();
       });
 
-    const rowOrder: Array<"top" | "home" | "bottom"> = ["top", "home", "bottom"];
-    rowOrder.forEach((rowKey, idx) => {
+    SWEEP_ROW_ORDER.forEach((rowKey, idx) => {
       const input = this.sweepInputs[rowKey];
       input.addEventListener("input", () => this.updateSweepPreview());
       input.addEventListener("keydown", (event) => {
@@ -122,9 +177,9 @@ export class LayoutCalibrationController {
           this.stop();
           return;
         }
-        if (event.key === "Enter" && idx < rowOrder.length - 1) {
+        if (event.key === "Enter" && idx < SWEEP_ROW_ORDER.length - 1) {
           event.preventDefault();
-          this.sweepInputs[rowOrder[idx + 1]].focus();
+          this.sweepInputs[SWEEP_ROW_ORDER[idx + 1]].focus();
         }
       });
     });
@@ -168,7 +223,7 @@ export class LayoutCalibrationController {
       el.dataset.active = el.dataset.calMode === nextMode ? "true" : "false";
     });
     if (nextMode === "sweep") {
-      this.sweepInputs.top.focus();
+      this.sweepInputs.num.focus();
       this.updateSweepPreview();
     } else {
       this.renderCurrentStep();
@@ -176,58 +231,17 @@ export class LayoutCalibrationController {
   }
 
   private buildSweepEntries(): KeyMappingEntry[] {
-    const entries: KeyMappingEntry[] = [];
-    const rows: Array<{ key: "top" | "home" | "bottom"; row: RowName }> = [
-      { key: "top", row: "top" },
-      { key: "home", row: "home" },
-      { key: "bottom", row: "bottom" },
-    ];
-
-    for (const { key, row } of rows) {
-      const text = this.sweepInputs[key].value;
-      const chars = [...text];
-      chars.forEach((rawChar, idx) => {
-        const ch = rawChar.toLowerCase();
-        if (ch === " ") return;
-        const assign = SWEEP_COL_ASSIGNMENTS[idx] ?? { hand: "right", finger: "pinky" };
-        entries.push({
-          key: ch,
-          hand: assign.hand,
-          finger: assign.finger,
-          row,
-          col: idx + 1,
-          layer: "base",
-          needsShift: false,
-          label: ch,
-          source: "calibrated",
-        });
-      });
-    }
-
-    const usedKeys = new Set(entries.map((e) => e.key));
-    const defaultNums = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
-    defaultNums.forEach((ch, idx) => {
-      if (usedKeys.has(ch)) return;
-      const assign = SWEEP_COL_ASSIGNMENTS[idx] ?? { hand: "right", finger: "pinky" };
-      entries.push({
-        key: ch,
-        hand: assign.hand,
-        finger: assign.finger,
-        row: "num",
-        col: idx + 1,
-        layer: "base",
-        needsShift: false,
-        label: ch,
-        source: "preset",
-        physicalCode: `Digit${ch}`,
-      });
+    return buildSweepEntriesFromRows({
+      num: this.sweepInputs.num.value,
+      top: this.sweepInputs.top.value,
+      home: this.sweepInputs.home.value,
+      bottom: this.sweepInputs.bottom.value,
     });
-
-    return entries;
   }
 
   private updateSweepPreview(): void {
-    const rows: Array<{ label: string; key: "top" | "home" | "bottom" }> = [
+    const rows: Array<{ label: string; key: SweepRowKey }> = [
+      { label: "数字", key: "num" },
       { label: "上段", key: "top" },
       { label: "ホーム", key: "home" },
       { label: "下段", key: "bottom" },
@@ -346,7 +360,7 @@ export class LayoutCalibrationController {
     if (!nav.keyboard?.getLayoutMap) {
       return {
         supported: false,
-        message: "このブラウザは Keyboard.getLayoutMap() に未対応です。「3行なぞり登録」を使うと3秒で登録できます。",
+        message: "このブラウザは Keyboard.getLayoutMap() に未対応です。「なぞり登録」を使うと3秒で登録できます。",
       };
     }
 
@@ -361,12 +375,12 @@ export class LayoutCalibrationController {
       if (samples.length === 0) {
         return {
           supported: false,
-          message: "OS配列マップを取得できませんでした。「3行なぞり登録」で登録してください。",
+          message: "OS配列マップを取得できませんでした。「なぞり登録」で登録してください。",
         };
       }
       const result = await this.onInferSamples(samples);
       const hint = result.firmwareRemapSuspected
-        ? "（OS上はQWERTYに見えます。Karabiner・本体側リマップ配列の場合は「3行なぞり登録」を使ってください）"
+        ? "（OS上はQWERTYに見えます。Karabiner・本体側リマップ配列の場合は「なぞり登録」を使ってください）"
         : `（QWERTYと異なる配置を ${result.nonQwertyCount} キー検出しました）`;
       return {
         supported: true,

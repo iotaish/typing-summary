@@ -18,7 +18,7 @@
   </header>
 
   <main>
-    <!-- インタラクティブ配列登録（3行なぞり登録 & 個別押下） -->
+    <!-- インタラクティブ配列登録（なぞり登録 & 個別押下） -->
     <article data-role="calibration-panel" data-visible="false" data-mode="sweep" aria-label="キー押下による配列登録">
       <header>
         <hgroup>
@@ -29,11 +29,15 @@
       </header>
 
       <nav data-role="cal-mode-tabs" aria-label="登録方式">
-        <button type="button" data-cal-mode="sweep" data-active="true">3行なぞり登録（約3秒）</button>
+        <button type="button" data-cal-mode="sweep" data-active="true">なぞり登録（約3秒）</button>
         <button type="button" data-cal-mode="step" data-active="false">1キーずつ個別登録</button>
       </nav>
 
       <form data-role="cal-sweep-form">
+        <label>
+          <span>数字段（任意・左小指から右端まで）</span>
+          <input type="text" data-sweep-row="num" autocomplete="off" spellcheck="false" placeholder="例: 1234567890-=">
+        </label>
         <label>
           <span>上段（左小指から右端まで）</span>
           <input type="text" data-sweep-row="top" autocomplete="off" spellcheck="false" placeholder="例: qlu,.pyrbv@[">
@@ -46,7 +50,7 @@
           <span>下段（左小指から右端まで）</span>
           <input type="text" data-sweep-row="bottom" autocomplete="off" spellcheck="false" placeholder="例: fxjc/gdwzm_">
         </label>
-        <p data-role="cal-hint">Enterで次の段へ進みます。10キー超（11〜12キー目）は右手小指の外側キーとして登録されます。</p>
+        <p data-role="cal-hint">Enterで次の段へ進みます。数字段を空欄にすると1〜0を自動補完します。10キー超（11〜12キー目）は右手小指の外側キーとして登録されます。</p>
         <output data-role="cal-sweep-preview"></output>
         <nav>
           <button type="submit">この内容で保存</button>
@@ -75,10 +79,10 @@
           <button type="button" data-action="dismiss-onboarding">このまま練習する</button>
         </header>
         <p>
-          Karabiner・QMK・ZMK などの特殊配列は、各段を左から右へなぞって打つ<strong>3行なぞり登録（約3秒）</strong>で正確に反映されます。
+          Karabiner・QMK・ZMK などの特殊配列は、各段を左から右へなぞって打つ<strong>なぞり登録（約3秒）</strong>で正確に反映されます。
         </p>
         <nav data-role="onboarding-actions">
-          <button type="button" data-action="open-calibration">3行なぞり登録（約3秒）</button>
+          <button type="button" data-action="open-calibration">なぞり登録（約3秒）</button>
           <button type="button" data-action="probe-os-layout">OS配列を自動取得</button>
           <select data-role="onboarding-preset-select" aria-label="プリセット配列"></select>
           <button type="button" data-action="apply-onboarding-preset">プリセット適用</button>
@@ -424,7 +428,7 @@
 
 
         <nav data-role="layout-quick-actions">
-          <button type="button" data-action="layout-open-calibration">3行なぞり登録を開始</button>
+          <button type="button" data-action="layout-open-calibration">なぞり登録を開始</button>
           <button type="button" data-action="layout-probe-os">OS配列を自動取得</button>
           <select data-role="layout-preset-select" aria-label="プリセット配列"></select>
           <button type="button" data-action="apply-layout-preset">プリセット適用</button>
