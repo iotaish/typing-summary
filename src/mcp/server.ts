@@ -27,7 +27,7 @@ function jsonText(payload: unknown): string {
 export function createTypingMcpServer(analytics: MalloyAnalyticsService): McpServer {
   const server = new McpServer({
     name: "typing-summary",
-    version: "0.2.2",
+    version: "0.2.3",
   });
 
   server.registerTool(
