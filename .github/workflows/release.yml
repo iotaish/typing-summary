@@ -40,19 +40,57 @@ jobs:
       - name: Build Tauri desktop bundle
         run: bun run build:desktop
 
-      - name: Package .app archive
+      - name: Package and sign release artifacts
         id: package
         shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VERSION="${GITHUB_REF_NAME}"
           else
             VERSION="v$(bun -e 'const pkg = await Bun.file("package.json").json(); console.log(pkg.version);')"
           fi
-          ARCHIVE="Typing-Summary-${VERSION}-macOS-arm64.zip"
+          BARE_VERSION="${VERSION#v}"
           BUNDLE_DIR="src-tauri/target/release/bundle/macos"
+          ARCHIVE="Typing-Summary-${VERSION}-macOS-arm64.zip"
+          UPDATER_TARBALL="Typing-Summary-${VERSION}-macOS-arm64.app.tar.gz"
+          UPDATER_SIG="${UPDATER_TARBALL}.sig"
+
+          # Package direct-download zip from the final codesigned .app bundle
           ditto -c -k --keepParent "${BUNDLE_DIR}/Typing Summary.app" "${ARCHIVE}"
+
+          # Package updater tarball from the same final codesigned .app bundle
+          tar -czf "${UPDATER_TARBALL}" -C "${BUNDLE_DIR}" "Typing Summary.app"
+
+          if [[ -n "${TAURI_SIGNING_PRIVATE_KEY}" ]]; then
+            bunx tauri signer sign --app-version "${BARE_VERSION}" "${UPDATER_TARBALL}"
+            RELEASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${VERSION}/${UPDATER_TARBALL}"
+            bun -e '
+              import { readFileSync, writeFileSync } from "node:fs";
+              const sig = readFileSync(process.argv[1], "utf8").trim();
+              const manifest = {
+                version: process.argv[2],
+                pub_date: new Date().toISOString(),
+                platforms: {
+                  "darwin-aarch64": {
+                    signature: sig,
+                    url: process.argv[3],
+                  },
+                },
+              };
+              writeFileSync("latest.json", JSON.stringify(manifest, null, 2) + "\n");
+            ' "${UPDATER_SIG}" "${BARE_VERSION}" "${RELEASE_URL}"
+            echo "signed=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "TAURI_SIGNING_PRIVATE_KEY not set; skipping updater signing and latest.json"
+            echo "signed=false" >> "${GITHUB_OUTPUT}"
+          fi
+
           echo "archive=${ARCHIVE}" >> "${GITHUB_OUTPUT}"
+          echo "updater_tarball=${UPDATER_TARBALL}" >> "${GITHUB_OUTPUT}"
+          echo "updater_sig=${UPDATER_SIG}" >> "${GITHUB_OUTPUT}"
           echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
 
       - name: Upload workflow artifact
@@ -60,7 +98,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Typing-Summary-macOS-arm64
-          path: ${{ steps.package.outputs.archive }}
+          path: |
+            ${{ steps.package.outputs.archive }}
+            ${{ steps.package.outputs.updater_tarball }}
           retention-days: 14
 
       - name: Publish GitHub Release
@@ -68,4 +108,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          files: ${{ steps.package.outputs.archive }}
+          files: |
+            ${{ steps.package.outputs.archive }}
+            ${{ steps.package.outputs.updater_tarball }}
+            ${{ steps.package.outputs.updater_sig }}
+            latest.json

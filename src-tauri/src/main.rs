@@ -3,14 +3,16 @@
 use std::{
     env, fs,
     io::{Read, Write},
-    net::TcpStream,
+    net::{TcpListener, TcpStream},
     path::PathBuf,
-    process::{Child, Command, Stdio},
-    sync::Mutex,
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::{mpsc, Mutex},
     thread,
     time::{Duration, Instant},
 };
 use tauri::Manager;
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tauri_plugin_updater::UpdaterExt;
 
 const DEFAULT_PORT: u16 = 3000;
 const HEALTH_PATH: &str = "/api/health";
@@ -21,6 +23,9 @@ const HEALTH_TIMEOUT: Duration = Duration::from_secs(30);
 /// A server process spawned (and therefore owned) by this shell.
 struct OwnedServer {
     child: Child,
+    /// Kept open for the lifetime of this Tauri process; closing/dropping it
+    /// delivers EOF to the sidecar so it exits even if this shell crashes.
+    stdin: Option<ChildStdin>,
     port: u16,
 }
 
@@ -50,9 +55,26 @@ fn http_request(port: u16, method: &str, path: &str) -> String {
     response
 }
 
-fn health_ok(port: u16) -> bool {
+fn health_is_dev(port: u16) -> bool {
     let body = http_request(port, "GET", HEALTH_PATH);
-    body.contains("\"ok\":true") && body.contains("\"app\":\"typing-summary\"")
+    body.contains("\"ok\":true")
+        && body.contains("\"app\":\"typing-summary\"")
+        && body.contains("\"mode\":\"dev\"")
+}
+
+fn health_matches_pid(port: u16, pid: u32) -> bool {
+    let body = http_request(port, "GET", HEALTH_PATH);
+    body.contains("\"ok\":true")
+        && body.contains("\"app\":\"typing-summary\"")
+        && body.contains(&format!("\"pid\":{pid}"))
+}
+
+fn pick_available_port(preferred: u16) -> std::io::Result<u16> {
+    if let Ok(listener) = TcpListener::bind(("127.0.0.1", preferred)) {
+        return Ok(listener.local_addr()?.port());
+    }
+    let listener = TcpListener::bind(("127.0.0.1", 0))?;
+    Ok(listener.local_addr()?.port())
 }
 
 /// Finds the bundled server sidecar next to the current executable
@@ -80,22 +102,24 @@ fn spawn_sidecar(port: u16) -> std::io::Result<OwnedServer> {
         .expect("sidecar has a parent directory")
         .join("..")
         .join("Resources");
-    let child = Command::new(&sidecar)
+    let mut child = Command::new(&sidecar)
         .env("TYPING_SUMMARY_APP_MODE", "1")
         .env("TYPING_SUMMARY_NO_OPEN", "1")
+        .env("TYPING_SUMMARY_WATCH_STDIN", "1")
         .env("TYPING_SUMMARY_RESOURCES_DIR", &resources_dir)
         .env("PORT", port.to_string())
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
-    Ok(OwnedServer { child, port })
+    let stdin = child.stdin.take();
+    Ok(OwnedServer { child, stdin, port })
 }
 
-fn wait_for_health(port: u16, timeout: Duration) -> bool {
+fn wait_for_health(port: u16, pid: u32, timeout: Duration) -> bool {
     let start = Instant::now();
     while start.elapsed() < timeout {
-        if health_ok(port) {
+        if health_matches_pid(port, pid) {
             return true;
         }
         thread::sleep(Duration::from_millis(200));
@@ -103,8 +127,11 @@ fn wait_for_health(port: u16, timeout: Duration) -> bool {
     false
 }
 
-/// Asks the server to shut down gracefully, then reaps the child process.
-fn shutdown_owned(server: OwnedServer) {
+/// Asks the server to shut down gracefully, closes its stdin pipe to signal
+/// parent termination, then reaps the child process.
+fn shutdown_owned(mut server: OwnedServer) {
+    // Drop the stdin handle first so the sidecar sees EOF immediately.
+    drop(server.stdin.take());
     let _ = http_request(server.port, "POST", SHUTDOWN_PATH);
     let mut child = server.child;
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -124,43 +151,128 @@ fn shutdown_owned(server: OwnedServer) {
     }
 }
 
+/// Idempotently shuts down the managed sidecar if this shell spawned one.
+fn shutdown_managed_server(app_handle: &tauri::AppHandle) {
+    if let Some(state) = app_handle.try_state::<Mutex<Option<OwnedServer>>>() {
+        let owned = state
+            .lock()
+            .map(|mut guard| guard.take())
+            .unwrap_or(None);
+        if let Some(server) = owned {
+            shutdown_owned(server);
+        }
+    }
+}
+
+async fn check_for_updates(app: tauri::AppHandle) {
+    let updater = match app.updater() {
+        Ok(u) => u,
+        Err(err) => {
+            eprintln!("[updater] failed to initialize: {err}");
+            return;
+        }
+    };
+    let update = match updater.check().await {
+        Ok(Some(u)) => u,
+        Ok(None) => return,
+        Err(err) => {
+            eprintln!("[updater] check failed: {err}");
+            return;
+        }
+    };
+
+    let version = update.version.clone();
+    let notes = update
+        .body
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| format!("\n\n{s}"))
+        .unwrap_or_default();
+    let message = format!(
+        "Typing Summary v{version} が利用可能です。\n今すぐダウンロードして再起動しますか？{notes}"
+    );
+
+    let (tx, rx) = mpsc::channel();
+    app.dialog()
+        .message(message)
+        .title("アップデートが利用可能です")
+        .kind(MessageDialogKind::Info)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "更新して再起動".to_string(),
+            "あとで".to_string(),
+        ))
+        .show(move |confirmed| {
+            let _ = tx.send(confirmed);
+        });
+
+    let confirmed = tauri::async_runtime::spawn_blocking(move || rx.recv().unwrap_or(false))
+        .await
+        .unwrap_or(false);
+    if !confirmed {
+        return;
+    }
+
+    if let Err(err) = update.download_and_install(|_, _| {}, || {}).await {
+        eprintln!("[updater] install failed: {err}");
+        let err_msg = format!("アップデートの適用に失敗しました:\n{err}");
+        app.dialog()
+            .message(err_msg)
+            .title("アップデートエラー")
+            .kind(MessageDialogKind::Error)
+            .show(|_| {});
+        return;
+    }
+
+    // Stop the sidecar cleanly before restarting into the newly installed bundle.
+    shutdown_managed_server(&app);
+    app.restart();
+}
+
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let port = env::var("TYPING_SUMMARY_PORT")
+            let requested_port = env::var("TYPING_SUMMARY_PORT")
                 .ok()
                 .and_then(|v| v.parse::<u16>().ok())
                 .unwrap_or(DEFAULT_PORT);
 
-            // Adopt an already-running server when present; otherwise spawn
-            // the bundled sidecar and wait until it becomes healthy.
+            // Adopt an already-running dev server (`bun run dev`), never a stale
+            // orphaned `app`-mode sidecar from a previous version.
             let mut owned: Option<OwnedServer> = None;
-            if !health_ok(port) {
-                match spawn_sidecar(port) {
-                    Ok(server) => {
-                        if wait_for_health(port, HEALTH_TIMEOUT) {
+            let active_port = if health_is_dev(requested_port) {
+                requested_port
+            } else {
+                let target_port = pick_available_port(requested_port)?;
+                match spawn_sidecar(target_port) {
+                    Ok(mut server) => {
+                        let pid = server.child.id();
+                        if wait_for_health(target_port, pid, HEALTH_TIMEOUT) {
                             owned = Some(server);
+                            target_port
                         } else {
-                            let mut child = server.child;
-                            let _ = child.kill();
-                            let _ = child.wait();
+                            drop(server.stdin.take());
+                            let _ = server.child.kill();
+                            let _ = server.child.wait();
                             return Err(format!(
-                                "Typing Summary server failed to start on 127.0.0.1:{port}"
+                                "Typing Summary server failed to start on 127.0.0.1:{target_port}"
                             )
                             .into());
                         }
                     }
                     Err(err) => {
                         return Err(format!(
-                            "Typing Summary server is not running on 127.0.0.1:{port} and no bundled server was found ({err}). \
+                            "Typing Summary dev server is not running on 127.0.0.1:{requested_port} and no bundled server was found ({err}). \
                              Start it with `bun run dev`, or build the desktop bundle with `bun run build:desktop`."
                         )
                         .into());
                     }
                 }
-            }
+            };
 
-            let url: tauri::Url = format!("http://127.0.0.1:{port}")
+            let url: tauri::Url = format!("http://127.0.0.1:{active_port}")
                 .parse()
                 .expect("valid server URL");
             tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::External(url))
@@ -171,21 +283,22 @@ fn main() {
                 .build()?;
 
             app.manage(Mutex::new(owned));
+
+            if !cfg!(debug_assertions) && env::var("TYPING_SUMMARY_DISABLE_UPDATER").as_deref() != Ok("1") {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    check_for_updates(handle).await;
+                });
+            }
+
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|app_handle, event| {
-            if let tauri::RunEvent::ExitRequested { .. } = event {
-                if let Some(state) = app_handle.try_state::<Mutex<Option<OwnedServer>>>() {
-                    let owned = state
-                        .lock()
-                        .map(|mut guard| guard.take())
-                        .unwrap_or(None);
-                    if let Some(server) = owned {
-                        shutdown_owned(server);
-                    }
-                }
+        .run(|app_handle, event| match event {
+            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => {
+                shutdown_managed_server(app_handle);
             }
+            _ => {}
         });
 }
