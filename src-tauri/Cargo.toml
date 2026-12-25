@@ -1,6 +1,6 @@
 [package]
 name = "typing-summary-desktop"
-version = "0.2.3"
+version = "0.3.0"
 description = "Typing Summary desktop shell (Tauri)"
 edition = "2021"
 rust-version = "1.77"
