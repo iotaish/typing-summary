@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   --bg: #f6f5f0;
   --surface: #ffffff;
   --surface-subtle: #eceae2;
@@ -24,7 +25,9 @@
   --font-mono: "SFMono-Regular", ui-monospace, "Cascadia Code", Menlo, monospace;
 }
 
+:root:has(> body[data-theme="dark"]),
 body[data-theme="dark"] {
+  color-scheme: dark;
   --bg: #131415;
   --surface: #1b1d1f;
   --surface-subtle: #25282b;
@@ -55,19 +58,25 @@ body[data-theme="dark"] {
 
 html {
   scrollbar-gutter: stable;
+  min-height: 100%;
 }
 
 html,
 body {
   margin: 0;
   padding: 0;
-  background: var(--bg);
   color: var(--ink);
   font-family: var(--font-sans);
   line-height: 1.55;
   font-size: 15px;
-  transition: background-color 0.2s ease, color 0.2s ease;
   -webkit-font-smoothing: antialiased;
+}
+
+body {
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--bg);
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
 
 /* Header & Navigation */
