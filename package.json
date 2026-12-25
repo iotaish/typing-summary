@@ -1,6 +1,6 @@
 {
   "name": "typing-summary",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "description": "Local typing practice and biomechanical analytics web app for Japanese, English, and code (layout-agnostic)",
   "license": "MIT",
   "type": "module",
