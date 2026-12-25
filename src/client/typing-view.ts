@@ -513,7 +513,7 @@ export class TypingView {
       computeHomePositions(this.layoutKeys).map((mark) => [mark.key, mark])
     );
 
-    const rowOrder = ["top", "home", "bottom"] as const;
+    const rowOrder = ["num", "top", "home", "bottom"] as const;
     const frag = document.createDocumentFragment();
 
     for (const rowName of rowOrder) {

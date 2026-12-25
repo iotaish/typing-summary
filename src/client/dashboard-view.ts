@@ -244,7 +244,7 @@ export class DashboardView {
     this.heatmapHost.replaceChildren();
     if (this.layoutKeys.length === 0) {
       const p = document.createElement("p");
-      p.textContent = "配列が未登録です。「3行なぞり登録」を行うと自分の配列そのままでヒートマップが表示されます。";
+      p.textContent = "配列が未登録です。「なぞり登録」を行うと自分の配列そのままでヒートマップが表示されます。";
       this.heatmapHost.appendChild(p);
       return;
     }
@@ -266,7 +266,7 @@ export class DashboardView {
     const maxVal = values.length > 0 ? Math.max(...values) : 1;
     const span = Math.max(maxVal - minVal, 0.0001);
 
-    const rowOrder: Array<"top" | "home" | "bottom"> = ["top", "home", "bottom"];
+    const rowOrder: Array<"num" | "top" | "home" | "bottom"> = ["num", "top", "home", "bottom"];
     for (const rowName of rowOrder) {
       const keys = this.layoutKeys
         .filter((k) => k.row === rowName)
