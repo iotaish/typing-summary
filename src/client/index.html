@@ -141,10 +141,12 @@
         <progress data-role="sentence-progress" value="0" max="1"></progress>
 
         <section data-role="prompt-stack">
+          <header data-role="reading-row">
+            <p data-role="sentence-reading"></p>
+            <output data-role="pattern-badge"></output>
+          </header>
           <p data-role="sentence-display"></p>
           <p data-role="sentence-translation" aria-label="和訳・解説"></p>
-          <p data-role="sentence-next" aria-label="次の文"></p>
-          <p data-role="sentence-reading"></p>
           <p data-role="romaji-track" aria-live="polite">
             <output data-role="mistake-ghost" data-visible="false" aria-hidden="true"></output>
             <span data-role="smooth-caret" data-breakthrough="false" aria-hidden="true"></span>
@@ -155,23 +157,23 @@
             <p data-role="ime-diff" aria-live="polite"></p>
             <input type="text" data-role="ime-input" autocomplete="off" spellcheck="false" placeholder="変換入力">
           </section>
+          <p data-role="sentence-next" aria-label="次の文"></p>
         </section>
 
-        <footer data-role="stage-footer">
-          <output data-role="status-line">Esc / Ctrl+C</output>
-          <output data-role="pattern-badge"></output>
-        </footer>
-
         <section data-role="live-deck" aria-label="ライブキーボード">
+          <section data-role="live-keyboard" aria-hidden="true"></section>
+          <figure data-role="live-rhythm" aria-hidden="true"></figure>
           <aside data-role="ml-ambient" data-visible="false" data-risk-level="low" data-fatigue-level="low" aria-label="リアルタイム予兆インジケータ">
             <span data-role="ml-meter" data-kind="risk" aria-hidden="true"><i data-role="ml-risk-fill"></i></span>
             <output data-role="ml-risk-label">予兆 --</output>
             <span data-role="ml-meter" data-kind="fatigue" aria-hidden="true"><i data-role="ml-fatigue-fill"></i></span>
             <output data-role="ml-fatigue-label">疲労 --</output>
           </aside>
-          <figure data-role="live-rhythm" aria-hidden="true"></figure>
-          <section data-role="live-keyboard" aria-hidden="true"></section>
         </section>
+
+        <footer data-role="stage-footer">
+          <output data-role="status-line">Esc / Ctrl+C</output>
+        </footer>
       </article>
 
       <article data-role="session-result" data-visible="false" aria-label="セッション結果">
